@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using BepInEx.Configuration;
 
 namespace RedMenu.Models;
@@ -10,17 +11,31 @@ internal enum ConfigSourceKind
     DiskCfgFile
 }
 
+internal sealed class ModControlHint
+{
+    public string Key { get; }
+    public string Action { get; }
+
+    public ModControlHint(string key, string action)
+    {
+        Key = key ?? string.Empty;
+        Action = action ?? string.Empty;
+    }
+}
+
 internal sealed class ModEntry
 {
     public string Guid { get; }
     public string DisplayName { get; set; }
     public string Version { get; set; }
+    public string Author { get; set; }
     public string Description { get; set; }
     public string PluginLocation { get; set; }
     public ConfigFile LiveConfig { get; set; }
     public string ConfigFilePath { get; set; }
     public Action OnSaved { get; set; }
     public bool IsRegisteredViaApi { get; set; }
+    public List<ModControlHint> Controls { get; } = new();
 
     public ConfigSourceKind ConfigSource
     {
@@ -43,6 +58,7 @@ internal sealed class ModEntry
         Guid = guid;
         DisplayName = string.IsNullOrWhiteSpace(displayName) ? guid : displayName;
         Version = string.IsNullOrWhiteSpace(version) ? "0.0.0" : version;
+        Author = string.Empty;
         Description = string.Empty;
         PluginLocation = string.Empty;
     }

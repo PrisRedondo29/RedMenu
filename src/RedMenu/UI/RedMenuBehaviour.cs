@@ -345,9 +345,11 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         GUI.Label(new Rect(innerX, headerY, titleW, 24f),
             $"{_selectedMod.DisplayName}  v{_selectedMod.Version}", _styles.ModHeaderTitle);
 
-        GUI.Label(new Rect(innerX, headerY + 24f, titleW, 20f),
-            $"{Strings.Get("mod_guid")}: {_selectedMod.Guid}   •   {GetSourceLabel(_selectedMod.ConfigSource)}",
-            _styles.SubtitleLabel);
+        string subtitle = $"{Strings.Get("mod_guid")}: {_selectedMod.Guid}   •   {GetSourceLabel(_selectedMod.ConfigSource)}";
+        if (!string.IsNullOrWhiteSpace(_selectedMod.Author))
+            subtitle = $"{Strings.Get("mod_author")}: {_selectedMod.Author}   •   {subtitle}";
+
+        GUI.Label(new Rect(innerX, headerY + 24f, titleW, 20f), subtitle, _styles.SubtitleLabel);
 
         if (modOptions.Count > 0)
         {
@@ -373,16 +375,21 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         var viewRect = new Rect(innerX, nextY, innerW, rect.yMax - nextY - 10f);
         _lastConfigRect = viewRect;
 
-        if (modOptions.Count == 0)
+        bool hasControls = _selectedMod.Controls.Count > 0;
+        if (modOptions.Count == 0 && !hasControls)
         {
             _configMaxScroll = 0f;
             _configScrollY = 0f;
-            GUI.Label(new Rect(viewRect.x, viewRect.y + 14f, viewRect.width, 30f), Strings.Get("no_config"), _styles.MutedLabel);
+            GUI.Label(new Rect(viewRect.x, viewRect.y + 14f, viewRect.width, 26f), Strings.Get("no_config"), _styles.MutedLabel);
+            GUI.Label(new Rect(viewRect.x, viewRect.y + 42f, viewRect.width, 46f), Strings.Get("no_config_hint"), _styles.OptionDescLabel);
             return;
         }
 
         float prelimW = viewRect.width - 24f;
-        float totalH = MeasureOptionsTotalHeight(modOptions, prelimW);
+        float controlsH = hasControls ? 34f + _selectedMod.Controls.Count * 36f + 10f : 0f;
+        float optionsH = modOptions.Count > 0 ? MeasureOptionsTotalHeight(modOptions, prelimW) : 44f;
+        float totalH = controlsH + optionsH;
+
         _configMaxScroll = Mathf.Max(0f, totalH - viewRect.height);
         _configScrollY = Mathf.Clamp(_configScrollY, 0f, _configMaxScroll);
 
@@ -390,32 +397,65 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         float contentW = needsScroll ? prelimW : viewRect.width;
 
         float curY = 0f;
-        string lastSection = null;
 
-        for (int i = 0; i < modOptions.Count; i++)
+        if (hasControls)
         {
-            var opt = modOptions[i];
-            if (!string.Equals(lastSection, opt.Section, StringComparison.Ordinal))
-            {
-                if (lastSection != null)
-                    curY += 8f;
+            float secDrawY = viewRect.y + curY - _configScrollY;
+            if (secDrawY >= viewRect.y - 2f && secDrawY + 28f <= viewRect.yMax + 2f)
+                GUI.Label(new Rect(viewRect.x, secDrawY, contentW, 28f), Strings.Get("controls_header"), _styles.SectionHeader);
+            curY += 34f;
 
-                lastSection = opt.Section;
-                float secDrawY = viewRect.y + curY - _configScrollY;
-                if (secDrawY >= viewRect.y - 2f && secDrawY + 28f <= viewRect.yMax + 2f)
+            for (int i = 0; i < _selectedMod.Controls.Count; i++)
+            {
+                var ctrl = _selectedMod.Controls[i];
+                float rowY = viewRect.y + curY - _configScrollY;
+                if (rowY >= viewRect.y - 2f && rowY + 32f <= viewRect.yMax + 2f)
                 {
-                    GUI.Label(new Rect(viewRect.x, secDrawY, contentW, 28f), lastSection, _styles.SectionHeader);
+                    var cardRect = new Rect(viewRect.x, rowY, contentW, 32f);
+                    GUI.Box(cardRect, string.Empty, _styles.OptionCard);
+                    GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 4f, 120f, 24f), ctrl.Key, _styles.LangButtonActive);
+                    GUI.Label(new Rect(cardRect.x + 142f, cardRect.y + 5f, cardRect.width - 154f, 22f), ctrl.Action, _styles.OptionKeyLabel);
                 }
-                curY += 34f;
+                curY += 36f;
             }
 
-            float rowH = MeasureOptionRowHeight(opt, contentW);
-            float rowDrawY = viewRect.y + curY - _configScrollY;
-            if (rowDrawY >= viewRect.y - 2f && rowDrawY + rowH <= viewRect.yMax + 2f)
+            curY += 10f;
+        }
+
+        if (modOptions.Count == 0)
+        {
+            float noCfgY = viewRect.y + curY - _configScrollY;
+            if (noCfgY >= viewRect.y - 2f && noCfgY + 26f <= viewRect.yMax + 2f)
+                GUI.Label(new Rect(viewRect.x, noCfgY, contentW, 26f), Strings.Get("no_config"), _styles.MutedLabel);
+        }
+        else
+        {
+            string lastSection = null;
+            for (int i = 0; i < modOptions.Count; i++)
             {
-                DrawOptionRow(new Rect(viewRect.x, rowDrawY, contentW, rowH), opt);
+                var opt = modOptions[i];
+                if (!string.Equals(lastSection, opt.Section, StringComparison.Ordinal))
+                {
+                    if (lastSection != null)
+                        curY += 8f;
+
+                    lastSection = opt.Section;
+                    float secDrawY = viewRect.y + curY - _configScrollY;
+                    if (secDrawY >= viewRect.y - 2f && secDrawY + 28f <= viewRect.yMax + 2f)
+                    {
+                        GUI.Label(new Rect(viewRect.x, secDrawY, contentW, 28f), lastSection, _styles.SectionHeader);
+                    }
+                    curY += 34f;
+                }
+
+                float rowH = MeasureOptionRowHeight(opt, contentW);
+                float rowDrawY = viewRect.y + curY - _configScrollY;
+                if (rowDrawY >= viewRect.y - 2f && rowDrawY + rowH <= viewRect.yMax + 2f)
+                {
+                    DrawOptionRow(new Rect(viewRect.x, rowDrawY, contentW, rowH), opt);
+                }
+                curY += rowH + 6f;
             }
-            curY += rowH + 6f;
         }
 
         if (needsScroll)

@@ -71,6 +71,19 @@ internal static class ModDiscoveryService
             if (!string.IsNullOrWhiteSpace(reg.Description))
                 entry.Description = reg.Description;
 
+            if (!string.IsNullOrWhiteSpace(reg.Author))
+                entry.Author = reg.Author;
+
+            if (reg.Controls != null && reg.Controls.Count > 0)
+            {
+                entry.Controls.Clear();
+                foreach (var kvp in reg.Controls)
+                {
+                    if (!string.IsNullOrWhiteSpace(kvp.Key) && !string.IsNullOrWhiteSpace(kvp.Value))
+                        entry.Controls.Add(new ModControlHint(kvp.Key.Trim(), kvp.Value.Trim()));
+                }
+            }
+
             if (reg.Config != null)
             {
                 entry.LiveConfig = reg.Config;
@@ -86,7 +99,7 @@ internal static class ModDiscoveryService
                 entry.OnSaved = reg.OnSaved;
         }
 
-        // 3. Ensure any live ConfigFile with 0 entries still checks for an existing disk .cfg.
+        // 3. Ensure disk .cfg matching and load optional redmenu.json sidecar metadata.
         foreach (var entry in byGuid.Values)
         {
             if (string.IsNullOrWhiteSpace(entry.ConfigFilePath) &&
@@ -94,6 +107,8 @@ internal static class ModDiscoveryService
             {
                 entry.ConfigFilePath = matchedCfgPath;
             }
+
+            ModMetadataLoader.ApplySidecarMetadata(entry);
         }
 
         return byGuid.Values
