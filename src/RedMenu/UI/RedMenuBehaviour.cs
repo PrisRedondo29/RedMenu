@@ -20,9 +20,17 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
     private ModEntry _selectedMod;
     private string _searchQuery = string.Empty;
 
-    private Vector2 _modListScroll;
-    private Vector2 _configScroll;
-    private Vector2 _modalScroll;
+    private float _modListScrollY;
+    private float _modListMaxScroll;
+    private Rect _lastSidebarRect;
+
+    private float _configScrollY;
+    private float _configMaxScroll;
+    private Rect _lastConfigRect;
+
+    private float _modalScrollY;
+    private float _modalMaxScroll;
+    private Rect _lastModalListRect;
 
     private bool _isOpen;
     private bool _showConfirmModal;
@@ -65,7 +73,32 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
             Cursor.visible = true;
             Cursor.lockState = CursorLockMode.None;
+
+            HandleMouseWheelScroll();
         }
+    }
+
+    [HideFromIl2Cpp]
+    private void HandleMouseWheelScroll()
+    {
+        float wheel = Input.mouseScrollDelta.y;
+        if (Mathf.Abs(wheel) < 0.01f)
+            return;
+
+        var guiMouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+        float delta = -wheel * 44f;
+
+        if (_showConfirmModal)
+        {
+            if (_lastModalListRect.Contains(guiMouse))
+                _modalScrollY = Mathf.Clamp(_modalScrollY + delta, 0f, _modalMaxScroll);
+            return;
+        }
+
+        if (_lastSidebarRect.Contains(guiMouse))
+            _modListScrollY = Mathf.Clamp(_modListScrollY + delta, 0f, _modListMaxScroll);
+        else if (_lastConfigRect.Contains(guiMouse))
+            _configScrollY = Mathf.Clamp(_configScrollY + delta, 0f, _configMaxScroll);
     }
 
     [HideFromIl2Cpp]
@@ -104,6 +137,9 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
         if (_selectedMod == null && _mods.Count > 0)
             _selectedMod = _mods[0];
+
+        _modListScrollY = 0f;
+        _configScrollY = 0f;
     }
 
     [HideFromIl2Cpp]
@@ -166,7 +202,13 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         GUI.Label(new Rect(rect.x + 14f, y, 180f, h), $"{Strings.Get("title")}  v{Plugin.PluginVersion}", _styles.TitleLabel);
 
         var searchRect = new Rect(rect.x + 200f, y, 220f, h);
-        _searchQuery = GUI.TextField(searchRect, _searchQuery ?? string.Empty, _styles.TextField);
+        var updatedQuery = GUI.TextField(searchRect, _searchQuery ?? string.Empty, _styles.TextField);
+        if (!string.Equals(updatedQuery, _searchQuery, StringComparison.Ordinal))
+        {
+            _searchQuery = updatedQuery;
+            _modListScrollY = 0f;
+        }
+
         if (string.IsNullOrEmpty(_searchQuery))
         {
             GUI.Label(new Rect(searchRect.x + 8f, searchRect.y, searchRect.width - 12f, searchRect.height),
@@ -178,7 +220,6 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             RefreshModList(preserveSelection: true);
         }
 
-        // Right-aligned controls: [EN] [ES] [RU]   [Close]
         float closeW = 84f;
         float closeX = rect.xMax - 14f - closeW;
         if (GUI.Button(new Rect(closeX, y, closeW, h), Strings.Get("close"), _styles.Button))
@@ -217,50 +258,64 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             $"{Strings.Get("mods_header")} ({_mods.Count})", _styles.SubtitleLabel);
 
         var filtered = GetFilteredMods();
-        var scrollViewRect = new Rect(rect.x + pad, rect.y + 34f, rect.width - pad * 2f, rect.height - 44f);
+        var viewRect = new Rect(rect.x + pad, rect.y + 34f, rect.width - pad * 2f, rect.height - 44f);
+        _lastSidebarRect = viewRect;
 
         if (filtered.Count == 0)
         {
-            GUI.Label(new Rect(scrollViewRect.x, scrollViewRect.y + 8f, scrollViewRect.width, 40f),
+            _modListMaxScroll = 0f;
+            _modListScrollY = 0f;
+            GUI.Label(new Rect(viewRect.x, viewRect.y + 8f, viewRect.width, 40f),
                 Strings.Get("no_mods_found"), _styles.MutedLabel);
             return;
         }
 
-        const float itemH = 46f;
+        const float itemH = 48f;
         const float itemGap = 5f;
         float totalH = filtered.Count * (itemH + itemGap);
-        float contentW = totalH > scrollViewRect.height ? scrollViewRect.width - 18f : scrollViewRect.width;
+        _modListMaxScroll = Mathf.Max(0f, totalH - viewRect.height);
+        _modListScrollY = Mathf.Clamp(_modListScrollY, 0f, _modListMaxScroll);
 
-        _modListScroll = GUI.BeginScrollView(scrollViewRect, _modListScroll, new Rect(0, 0, contentW, totalH));
+        bool needsScroll = _modListMaxScroll > 0.5f;
+        float contentW = needsScroll ? viewRect.width - 24f : viewRect.width;
+
+        float curY = 0f;
+        for (int i = 0; i < filtered.Count; i++)
         {
-            float curY = 0f;
-            for (int i = 0; i < filtered.Count; i++)
+            float drawY = viewRect.y + curY - _modListScrollY;
+            curY += itemH + itemGap;
+
+            if (drawY < viewRect.y - 2f || drawY + itemH > viewRect.yMax + 2f)
+                continue;
+
+            var mod = filtered[i];
+            bool isSelected = _selectedMod != null &&
+                              string.Equals(_selectedMod.Guid, mod.Guid, StringComparison.OrdinalIgnoreCase);
+            int dirtyCount = _configEditor.GetPendingChangeCount(mod.Guid);
+
+            string label = mod.DisplayName;
+            if (dirtyCount > 0)
+                label = $"* {label} ({dirtyCount})";
+
+            string metaLine = $"v{mod.Version}";
+            if (mod.HasEditableConfig)
+                metaLine += $"  •  {Strings.Get("badge_cfg")}";
+
+            var style = isSelected ? _styles.ModItemButtonSelected : _styles.ModItemButton;
+            if (GUI.Button(new Rect(viewRect.x, drawY, contentW, itemH),
+                $"{label}\n<size=10><color=#A5ACB8>{metaLine}</color></size>", style))
             {
-                var mod = filtered[i];
-                bool isSelected = _selectedMod != null &&
-                                  string.Equals(_selectedMod.Guid, mod.Guid, StringComparison.OrdinalIgnoreCase);
-                int dirtyCount = _configEditor.GetPendingChangeCount(mod.Guid);
-
-                string label = mod.DisplayName;
-                if (dirtyCount > 0)
-                    label = $"* {label} ({dirtyCount})";
-
-                string metaLine = $"v{mod.Version}";
-                if (mod.HasEditableConfig)
-                    metaLine += $"  •  {Strings.Get("badge_cfg")}";
-
-                var style = isSelected ? _styles.ModItemButtonSelected : _styles.ModItemButton;
-                if (GUI.Button(new Rect(0, curY, contentW, itemH),
-                    $"{label}\n<size=10><color=#A5ACB8>{metaLine}</color></size>", style))
-                {
-                    _selectedMod = mod;
-                    _configScroll = Vector2.zero;
-                }
-
-                curY += itemH + itemGap;
+                _selectedMod = mod;
+                _configScrollY = 0f;
             }
         }
-        GUI.EndScrollView();
+
+        if (needsScroll)
+        {
+            _modListScrollY = DrawVerticalScrollbar(
+                new Rect(viewRect.xMax - 20f, viewRect.y, 20f, viewRect.height),
+                _modListScrollY, _modListMaxScroll, viewRect.height, totalH, itemH + itemGap);
+        }
     }
 
     [HideFromIl2Cpp]
@@ -274,6 +329,8 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
         if (_selectedMod == null)
         {
+            _configMaxScroll = 0f;
+            _configScrollY = 0f;
             GUI.Label(new Rect(innerX, rect.y + rect.height * 0.45f, innerW, 30f),
                 Strings.Get("select_mod_hint"), _styles.MutedLabel);
             return;
@@ -281,9 +338,8 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
         var modOptions = _configEditor.GetOptionsForMod(_selectedMod);
 
-        // Mod header
         float headerY = rect.y + 12f;
-        float resetModW = 112f;
+        float resetModW = 116f;
         float titleW = modOptions.Count > 0 ? innerW - resetModW - 10f : innerW;
 
         GUI.Label(new Rect(innerX, headerY, titleW, 24f),
@@ -314,40 +370,83 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             nextY += 6f;
         }
 
+        var viewRect = new Rect(innerX, nextY, innerW, rect.yMax - nextY - 10f);
+        _lastConfigRect = viewRect;
+
         if (modOptions.Count == 0)
         {
-            GUI.Label(new Rect(innerX, nextY + 14f, innerW, 30f), Strings.Get("no_config"), _styles.MutedLabel);
+            _configMaxScroll = 0f;
+            _configScrollY = 0f;
+            GUI.Label(new Rect(viewRect.x, viewRect.y + 14f, viewRect.width, 30f), Strings.Get("no_config"), _styles.MutedLabel);
             return;
         }
 
-        var scrollViewRect = new Rect(innerX, nextY, innerW, rect.yMax - nextY - 10f);
-        float contentW = scrollViewRect.width - 18f;
-        float totalH = MeasureOptionsTotalHeight(modOptions, contentW);
+        float prelimW = viewRect.width - 24f;
+        float totalH = MeasureOptionsTotalHeight(modOptions, prelimW);
+        _configMaxScroll = Mathf.Max(0f, totalH - viewRect.height);
+        _configScrollY = Mathf.Clamp(_configScrollY, 0f, _configMaxScroll);
 
-        _configScroll = GUI.BeginScrollView(scrollViewRect, _configScroll, new Rect(0, 0, contentW, totalH));
+        bool needsScroll = _configMaxScroll > 0.5f;
+        float contentW = needsScroll ? prelimW : viewRect.width;
+
+        float curY = 0f;
+        string lastSection = null;
+
+        for (int i = 0; i < modOptions.Count; i++)
         {
-            float curY = 0f;
-            string lastSection = null;
-
-            for (int i = 0; i < modOptions.Count; i++)
+            var opt = modOptions[i];
+            if (!string.Equals(lastSection, opt.Section, StringComparison.Ordinal))
             {
-                var opt = modOptions[i];
-                if (!string.Equals(lastSection, opt.Section, StringComparison.Ordinal))
+                if (lastSection != null)
+                    curY += 8f;
+
+                lastSection = opt.Section;
+                float secDrawY = viewRect.y + curY - _configScrollY;
+                if (secDrawY >= viewRect.y - 2f && secDrawY + 28f <= viewRect.yMax + 2f)
                 {
-                    if (lastSection != null)
-                        curY += 8f;
-
-                    lastSection = opt.Section;
-                    GUI.Label(new Rect(0, curY, contentW, 28f), lastSection, _styles.SectionHeader);
-                    curY += 34f;
+                    GUI.Label(new Rect(viewRect.x, secDrawY, contentW, 28f), lastSection, _styles.SectionHeader);
                 }
-
-                float rowH = MeasureOptionRowHeight(opt, contentW);
-                DrawOptionRow(new Rect(0, curY, contentW, rowH), opt);
-                curY += rowH + 6f;
+                curY += 34f;
             }
+
+            float rowH = MeasureOptionRowHeight(opt, contentW);
+            float rowDrawY = viewRect.y + curY - _configScrollY;
+            if (rowDrawY >= viewRect.y - 2f && rowDrawY + rowH <= viewRect.yMax + 2f)
+            {
+                DrawOptionRow(new Rect(viewRect.x, rowDrawY, contentW, rowH), opt);
+            }
+            curY += rowH + 6f;
         }
-        GUI.EndScrollView();
+
+        if (needsScroll)
+        {
+            _configScrollY = DrawVerticalScrollbar(
+                new Rect(viewRect.xMax - 20f, viewRect.y, 20f, viewRect.height),
+                _configScrollY, _configMaxScroll, viewRect.height, totalH, 68f);
+        }
+    }
+
+    [HideFromIl2Cpp]
+    private float DrawVerticalScrollbar(Rect rect, float scrollY, float maxScroll, float viewHeight, float totalHeight, float step)
+    {
+        const float btnH = 22f;
+        if (GUI.Button(new Rect(rect.x, rect.y, rect.width, btnH), "▲", _styles.SmallButton))
+            scrollY = Mathf.Clamp(scrollY - step, 0f, maxScroll);
+
+        if (GUI.Button(new Rect(rect.x, rect.yMax - btnH, rect.width, btnH), "▼", _styles.SmallButton))
+            scrollY = Mathf.Clamp(scrollY + step, 0f, maxScroll);
+
+        float trackY = rect.y + btnH + 4f;
+        float trackH = Mathf.Max(20f, rect.height - (btnH + 4f) * 2f);
+        GUI.Box(new Rect(rect.x + 4f, trackY, rect.width - 8f, trackH), string.Empty, _styles.HeaderBar);
+
+        float thumbRatio = Mathf.Clamp(viewHeight / Mathf.Max(1f, totalHeight), 0.12f, 1f);
+        float thumbH = Mathf.Max(20f, trackH * thumbRatio);
+        float posRatio = maxScroll > 0f ? scrollY / maxScroll : 0f;
+        float thumbY = trackY + (trackH - thumbH) * posRatio;
+        GUI.Box(new Rect(rect.x + 3f, thumbY, rect.width - 6f, thumbH), string.Empty, _styles.PrimaryButton);
+
+        return scrollY;
     }
 
     [HideFromIl2Cpp]
@@ -377,13 +476,13 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
     private float MeasureOptionRowHeight(ConfigOptionModel opt, float rowWidth)
     {
         float textW = Mathf.Max(140f, rowWidth - 310f);
-        float h = 24f; // key line
+        float h = 24f;
         if (!string.IsNullOrWhiteSpace(opt.Description))
             h += EstimateWrappedHeight(opt.Description, textW, 15f, 16f) + 2f;
         if (opt.HasValidationError)
             h += 18f;
 
-        return Mathf.Max(46f, h + 16f);
+        return Mathf.Max(48f, h + 16f);
     }
 
     [HideFromIl2Cpp]
@@ -393,7 +492,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
         float padX = 12f;
         float padY = 8f;
-        float rightAreaW = 282f;
+        float rightAreaW = 286f;
         float leftW = Mathf.Max(120f, rect.width - rightAreaW - padX * 2f - 10f);
 
         var keyText = opt.IsDirty ? $"* {opt.Key}" : opt.Key;
@@ -412,9 +511,8 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             GUI.Label(new Rect(rect.x + padX, descY, leftW, 18f), Strings.Get("invalid_number"), _styles.ErrorLabel);
         }
 
-        // Right-aligned control + Reset button
         float ctrlY = rect.y + (rect.height - 26f) * 0.5f;
-        float resetW = 70f;
+        float resetW = 74f;
         float resetX = rect.xMax - padX - resetW;
         float ctrlX = resetX - 8f - 204f;
 
@@ -473,54 +571,13 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
             case ConfigOptionKind.Int when opt.HasRange:
             {
-                if (!double.TryParse(opt.PendingValue, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed))
-                    parsed = opt.MinValue;
-
-                float sliderW = 128f;
-                float sliderVal = GUI.HorizontalSlider(
-                    new Rect(rect.x, rect.y + 6f, sliderW, rect.height - 6f),
-                    (float)parsed, (float)opt.MinValue, (float)opt.MaxValue);
-                int rounded = Mathf.RoundToInt(sliderVal);
-                if (Math.Abs(rounded - parsed) > 0.001)
-                {
-                    opt.PendingValue = rounded.ToString(CultureInfo.InvariantCulture);
-                    opt.HasValidationError = false;
-                }
-
-                var style = opt.HasValidationError ? _styles.TextFieldError : _styles.TextField;
-                var edited = GUI.TextField(new Rect(rect.x + sliderW + 6f, rect.y, rect.width - sliderW - 6f, rect.height),
-                    opt.PendingValue ?? string.Empty, style);
-                if (!string.Equals(edited, opt.PendingValue, StringComparison.Ordinal))
-                {
-                    opt.PendingValue = edited;
-                    opt.HasValidationError = !ConfigEditorService.ValidateValue(opt, edited);
-                }
+                DrawNumericStepperControl(rect, opt, isFloat: false);
                 break;
             }
 
             case ConfigOptionKind.Float when opt.HasRange:
             {
-                if (!double.TryParse(opt.PendingValue, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed))
-                    parsed = opt.MinValue;
-
-                float sliderW = 128f;
-                float sliderVal = GUI.HorizontalSlider(
-                    new Rect(rect.x, rect.y + 6f, sliderW, rect.height - 6f),
-                    (float)parsed, (float)opt.MinValue, (float)opt.MaxValue);
-                if (Mathf.Abs(sliderVal - (float)parsed) > 0.0005f)
-                {
-                    opt.PendingValue = sliderVal.ToString("0.###", CultureInfo.InvariantCulture);
-                    opt.HasValidationError = false;
-                }
-
-                var style = opt.HasValidationError ? _styles.TextFieldError : _styles.TextField;
-                var edited = GUI.TextField(new Rect(rect.x + sliderW + 6f, rect.y, rect.width - sliderW - 6f, rect.height),
-                    opt.PendingValue ?? string.Empty, style);
-                if (!string.Equals(edited, opt.PendingValue, StringComparison.Ordinal))
-                {
-                    opt.PendingValue = edited;
-                    opt.HasValidationError = !ConfigEditorService.ValidateValue(opt, edited);
-                }
+                DrawNumericStepperControl(rect, opt, isFloat: true);
                 break;
             }
 
@@ -535,6 +592,44 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
                 }
                 break;
             }
+        }
+    }
+
+    [HideFromIl2Cpp]
+    private void DrawNumericStepperControl(Rect rect, ConfigOptionModel opt, bool isFloat)
+    {
+        if (!double.TryParse(opt.PendingValue, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed))
+            parsed = opt.MinValue;
+
+        double span = Math.Max(0.0001, opt.MaxValue - opt.MinValue);
+        double step = isFloat ? Math.Max(0.05, Math.Round(span / 20.0, 2)) : Math.Max(1.0, Math.Round(span / 20.0));
+
+        const float btnW = 28f;
+        if (GUI.Button(new Rect(rect.x, rect.y, btnW, rect.height), "-", _styles.SmallButton))
+        {
+            double next = Math.Max(opt.MinValue, parsed - step);
+            opt.PendingValue = isFloat
+                ? next.ToString("0.###", CultureInfo.InvariantCulture)
+                : Math.Round(next).ToString(CultureInfo.InvariantCulture);
+            opt.HasValidationError = false;
+        }
+
+        var style = opt.HasValidationError ? _styles.TextFieldError : _styles.TextField;
+        var fieldRect = new Rect(rect.x + btnW + 4f, rect.y, rect.width - btnW * 2f - 8f, rect.height);
+        var edited = GUI.TextField(fieldRect, opt.PendingValue ?? string.Empty, style);
+        if (!string.Equals(edited, opt.PendingValue, StringComparison.Ordinal))
+        {
+            opt.PendingValue = edited;
+            opt.HasValidationError = !ConfigEditorService.ValidateValue(opt, edited);
+        }
+
+        if (GUI.Button(new Rect(rect.xMax - btnW, rect.y, btnW, rect.height), "+", _styles.SmallButton))
+        {
+            double next = Math.Min(opt.MaxValue, parsed + step);
+            opt.PendingValue = isFloat
+                ? next.ToString("0.###", CultureInfo.InvariantCulture)
+                : Math.Round(next).ToString(CultureInfo.InvariantCulture);
+            opt.HasValidationError = false;
         }
     }
 
@@ -585,6 +680,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         GUI.enabled = !_showConfirmModal && pendingCount > 0 && !hasErrors;
         if (GUI.Button(new Rect(applyX, y, applyW, h), Strings.Get("apply"), _styles.PrimaryButton))
         {
+            _modalScrollY = 0f;
             _showConfirmModal = true;
         }
 
@@ -626,20 +722,34 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         float btnBarH = 36f;
         float listH = Mathf.Max(60f, modalRect.yMax - pad - btnBarH - 14f - curY);
         var listRect = new Rect(innerX, curY, innerW, listH);
-        float contentH = modifiedMods.Count * 24f + 4f;
-        float contentW = contentH > listH ? innerW - 18f : innerW;
+        _lastModalListRect = listRect;
 
-        _modalScroll = GUI.BeginScrollView(listRect, _modalScroll, new Rect(0, 0, contentW, contentH));
+        const float lineH = 24f;
+        float totalH = modifiedMods.Count * lineH + 4f;
+        _modalMaxScroll = Mathf.Max(0f, totalH - listH);
+        _modalScrollY = Mathf.Clamp(_modalScrollY, 0f, _modalMaxScroll);
+
+        bool needsScroll = _modalMaxScroll > 0.5f;
+        float contentW = needsScroll ? innerW - 24f : innerW;
+
+        for (int i = 0; i < modifiedMods.Count; i++)
         {
-            for (int i = 0; i < modifiedMods.Count; i++)
-            {
-                var mod = modifiedMods[i];
-                int count = _configEditor.GetPendingChangeCount(mod.Guid);
-                GUI.Label(new Rect(4f, i * 24f, contentW - 8f, 22f),
-                    $"•  {mod.DisplayName} (v{mod.Version}) — {count}", _styles.OptionKeyLabel);
-            }
+            float drawY = listRect.y + i * lineH - _modalScrollY;
+            if (drawY < listRect.y - 2f || drawY + lineH > listRect.yMax + 2f)
+                continue;
+
+            var mod = modifiedMods[i];
+            int count = _configEditor.GetPendingChangeCount(mod.Guid);
+            GUI.Label(new Rect(listRect.x + 4f, drawY, contentW - 8f, 22f),
+                $"•  {mod.DisplayName} (v{mod.Version}) — {count}", _styles.OptionKeyLabel);
         }
-        GUI.EndScrollView();
+
+        if (needsScroll)
+        {
+            _modalScrollY = DrawVerticalScrollbar(
+                new Rect(listRect.xMax - 20f, listRect.y, 20f, listRect.height),
+                _modalScrollY, _modalMaxScroll, listH, totalH, lineH * 2f);
+        }
 
         float btnY = modalRect.yMax - pad - btnBarH;
         float cancelW = 100f;
