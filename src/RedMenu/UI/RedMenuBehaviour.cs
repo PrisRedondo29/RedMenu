@@ -16,6 +16,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
     private readonly RedMenuStyles _styles = new();
     private readonly ConfigEditorService _configEditor = new();
     private readonly ClickBlockerOverlay _clickBlocker = new();
+    private NativeMenuInjector _menuInjector;
 
     private List<ModEntry> _mods = new();
     private ModEntry _selectedMod;
@@ -46,6 +47,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
     private void Awake()
     {
         DontDestroyOnLoad(gameObject);
+        _menuInjector = new NativeMenuInjector(OpenMenu);
     }
 
     private void Update()
@@ -77,6 +79,10 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             _clickBlocker.MaintainWhileOpen();
 
             HandleMouseWheelScroll();
+        }
+        else
+        {
+            _menuInjector?.Tick();
         }
     }
 
