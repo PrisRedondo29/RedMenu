@@ -56,21 +56,33 @@ internal sealed class NativeMenuInjector
                 if (btn == null || !btn.gameObject.activeInHierarchy)
                     continue;
 
-                if (string.Equals(btn.gameObject.name, InjectedButtonName, StringComparison.Ordinal))
+                if (IsInsideInjectedButton(btn.transform))
                     continue;
 
                 var parent = btn.transform.parent;
                 if (parent == null)
                     continue;
 
-                if (parent.Find(InjectedButtonName) != null)
-                    continue;
-
                 var label = ReadButtonLabel(btn.gameObject);
                 if (string.IsNullOrWhiteSpace(label) || !AnchorLabels.Contains(label))
                     continue;
 
-                InjectClonedButton(btn, parent, label);
+                // Determine whether we should clone the button itself or a single-button wrapper row.
+                Transform templateTransform = btn.transform;
+                Transform container = parent;
+
+                if (CountDirectButtonChildren(parent) <= 1 &&
+                    parent.parent != null &&
+                    parent.parent.childCount > 1)
+                {
+                    templateTransform = parent;
+                    container = parent.parent;
+                }
+
+                if (container.Find(InjectedButtonName) != null)
+                    continue;
+
+                InjectClonedItem(templateTransform, container, label);
             }
         }
         catch (Exception ex)
@@ -79,9 +91,9 @@ internal sealed class NativeMenuInjector
         }
     }
 
-    private void InjectClonedButton(Button anchorBtn, Transform parent, string anchorLabel)
+    private void InjectClonedItem(Transform templateTransform, Transform container, string anchorLabel)
     {
-        var cloneGo = UnityEngine.Object.Instantiate(anchorBtn.gameObject, parent);
+        var cloneGo = UnityEngine.Object.Instantiate(templateTransform.gameObject, container);
         cloneGo.name = InjectedButtonName;
 
         // Disable localization helper scripts on the clone so "MODS" is not overwritten.
@@ -90,19 +102,28 @@ internal sealed class NativeMenuInjector
         // Set visible button text to "MODS".
         SetButtonLabel(cloneGo, "MODS");
 
-        // Place right below the anchor (or below the lowest sibling if not using a LayoutGroup).
-        bool hasLayout = parent.GetComponent<LayoutGroup>() != null;
-        if (hasLayout)
+        // Ensure layout element (if any) participates in layout.
+        var layoutElem = cloneGo.GetComponent<LayoutElement>();
+        if (layoutElem != null)
+            layoutElem.ignoreLayout = false;
+
+        var layoutGroup = container.GetComponent<LayoutGroup>();
+        bool hasActiveLayout = layoutGroup != null && layoutGroup.enabled;
+
+        if (hasActiveLayout)
         {
-            cloneGo.transform.SetSiblingIndex(anchorBtn.transform.GetSiblingIndex() + 1);
+            cloneGo.transform.SetSiblingIndex(templateTransform.GetSiblingIndex() + 1);
+            var containerRt = container.GetComponent<RectTransform>();
+            if (containerRt != null)
+                LayoutRebuilder.ForceRebuildLayoutImmediate(containerRt);
         }
         else
         {
-            PositionBelowSiblings(anchorBtn, cloneGo, parent);
+            PositionBelowSiblings(templateTransform, cloneGo, container);
         }
 
         // Replace serialized Inspector click events with our RedMenu opener.
-        var cloneBtn = cloneGo.GetComponent<Button>();
+        var cloneBtn = cloneGo.GetComponent<Button>() ?? cloneGo.GetComponentInChildren<Button>(true);
         if (cloneBtn != null)
         {
             cloneBtn.onClick = new Button.ButtonClickedEvent();
@@ -111,27 +132,34 @@ internal sealed class NativeMenuInjector
         }
 
         cloneGo.SetActive(true);
-        Plugin.Logger?.LogInfo($"Injected native MODS button in '{parent.name}' (anchor: '{anchorLabel}').");
+        Plugin.Logger?.LogInfo(
+            $"Injected native MODS button in '{container.name}' (anchor: '{anchorLabel}', activeLayout: {hasActiveLayout}).");
     }
 
-    private static void PositionBelowSiblings(Button anchorBtn, GameObject cloneGo, Transform parent)
+    private static void PositionBelowSiblings(Transform templateTransform, GameObject cloneGo, Transform container)
     {
-        var anchorRt = anchorBtn.GetComponent<RectTransform>();
+        var anchorRt = templateTransform.GetComponent<RectTransform>();
         var cloneRt = cloneGo.GetComponent<RectTransform>();
         if (anchorRt == null || cloneRt == null)
             return;
 
+        float itemHeight = anchorRt.rect.height;
+        if (itemHeight < 5f)
+            itemHeight = Mathf.Abs(anchorRt.sizeDelta.y);
+        if (itemHeight < 5f)
+            itemHeight = 56f;
+
         float lowestY = anchorRt.anchoredPosition.y;
-        float stepY = -(anchorRt.rect.height + 10f);
+        float stepY = -(itemHeight + 12f);
 
         var siblingYs = new List<float>();
-        for (int i = 0; i < parent.childCount; i++)
+        for (int i = 0; i < container.childCount; i++)
         {
-            var child = parent.GetChild(i);
+            var child = container.GetChild(i);
             if (child == null || child.gameObject == cloneGo || !child.gameObject.activeSelf)
                 continue;
 
-            if (child.GetComponent<Button>() == null)
+            if (child.GetComponent<Button>() == null && child.GetComponentInChildren<Button>(false) == null)
                 continue;
 
             var rt = child.GetComponent<RectTransform>();
@@ -146,12 +174,46 @@ internal sealed class NativeMenuInjector
         if (siblingYs.Count >= 2)
         {
             siblingYs.Sort();
-            float diff = siblingYs[1] - siblingYs[0];
-            if (diff > 10f && diff < 250f)
-                stepY = -diff;
+            float bestDiff = 0f;
+            for (int i = 1; i < siblingYs.Count; i++)
+            {
+                float diff = siblingYs[i] - siblingYs[i - 1];
+                if (diff > 15f && diff < 250f)
+                {
+                    bestDiff = diff;
+                    break;
+                }
+            }
+
+            if (bestDiff > 0f)
+                stepY = -bestDiff;
         }
 
         cloneRt.anchoredPosition = new Vector2(anchorRt.anchoredPosition.x, lowestY + stepY);
+    }
+
+    private static int CountDirectButtonChildren(Transform parent)
+    {
+        int count = 0;
+        for (int i = 0; i < parent.childCount; i++)
+        {
+            var child = parent.GetChild(i);
+            if (child != null && child.gameObject.activeSelf && child.GetComponent<Button>() != null)
+                count++;
+        }
+        return count;
+    }
+
+    private static bool IsInsideInjectedButton(Transform t)
+    {
+        var cur = t;
+        while (cur != null)
+        {
+            if (string.Equals(cur.gameObject.name, InjectedButtonName, StringComparison.Ordinal))
+                return true;
+            cur = cur.parent;
+        }
+        return false;
     }
 
     private static string ReadButtonLabel(GameObject go)
