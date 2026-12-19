@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Il2CppInterop.Runtime.Attributes;
 using RedMenu.Localization;
 using RedMenu.Models;
 using RedMenu.Services;
@@ -62,12 +63,12 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
                 return;
             }
 
-            // Keep cursor free while the menu overlay is open.
             Cursor.visible = true;
             Cursor.lockState = CursorLockMode.None;
         }
     }
 
+    [HideFromIl2Cpp]
     private void OpenMenu()
     {
         _prevCursorVisible = Cursor.visible;
@@ -81,6 +82,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         _isOpen = true;
     }
 
+    [HideFromIl2Cpp]
     private void CloseMenu()
     {
         _showConfirmModal = false;
@@ -90,6 +92,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         Cursor.lockState = _prevCursorLockState;
     }
 
+    [HideFromIl2Cpp]
     private void RefreshModList(bool preserveSelection)
     {
         var previousGuid = preserveSelection ? _selectedMod?.Guid : null;
@@ -103,6 +106,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             _selectedMod = _mods[0];
     }
 
+    [HideFromIl2Cpp]
     private void ShowToast(string message, float durationSeconds = 4f)
     {
         _toastMessage = message;
@@ -116,30 +120,33 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
         _styles.EnsureInitialized();
 
-        // Full-screen dimmer to focus attention and swallow clicks.
-        GUI.Box(new Rect(0, 0, Screen.width, Screen.height), GUIContent.none, _styles.Backdrop);
+        // Full-screen dimmer
+        GUI.Box(new Rect(0, 0, Screen.width, Screen.height), string.Empty, _styles.Backdrop);
 
-        float panelWidth = Mathf.Clamp(Screen.width * 0.84f, 760f, 1140f);
-        float panelHeight = Mathf.Clamp(Screen.height * 0.84f, 520f, 760f);
-        if (panelWidth > Screen.width - 24f) panelWidth = Screen.width - 24f;
-        if (panelHeight > Screen.height - 24f) panelHeight = Screen.height - 24f;
+        float panelW = Mathf.Clamp(Screen.width * 0.84f, 760f, 1140f);
+        float panelH = Mathf.Clamp(Screen.height * 0.84f, 520f, 760f);
+        if (panelW > Screen.width - 24f) panelW = Screen.width - 24f;
+        if (panelH > Screen.height - 24f) panelH = Screen.height - 24f;
 
-        var panelRect = new Rect(
-            (Screen.width - panelWidth) * 0.5f,
-            (Screen.height - panelHeight) * 0.5f,
-            panelWidth,
-            panelHeight);
+        float panelX = (Screen.width - panelW) * 0.5f;
+        float panelY = (Screen.height - panelH) * 0.5f;
+        var panelRect = new Rect(panelX, panelY, panelW, panelH);
+
+        const float headerH = 52f;
+        const float footerH = 52f;
+        float bodyY = panelY + headerH;
+        float bodyH = panelH - headerH - footerH;
+        float sidebarW = Mathf.Clamp(panelW * 0.29f, 240f, 320f);
 
         GUI.enabled = !_showConfirmModal;
-        GUILayout.BeginArea(panelRect, _styles.WindowPanel);
-        GUILayout.BeginVertical();
-        {
-            DrawHeaderBar();
-            DrawMainBody(panelWidth);
-            DrawFooterBar();
-        }
-        GUILayout.EndVertical();
-        GUILayout.EndArea();
+
+        GUI.Box(panelRect, string.Empty, _styles.WindowPanel);
+
+        DrawHeaderBar(new Rect(panelX, panelY, panelW, headerH));
+        DrawModListSidebar(new Rect(panelX, bodyY, sidebarW, bodyH));
+        DrawModConfigPanel(new Rect(panelX + sidebarW, bodyY, panelW - sidebarW, bodyH));
+        DrawFooterBar(new Rect(panelX, panelY + panelH - footerH, panelW, footerH));
+
         GUI.enabled = true;
 
         if (_showConfirmModal)
@@ -148,231 +155,282 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         }
     }
 
-    private void DrawHeaderBar()
+    [HideFromIl2Cpp]
+    private void DrawHeaderBar(Rect rect)
     {
-        GUILayout.BeginHorizontal(_styles.HeaderBar, GUILayout.Height(48));
+        GUI.Box(rect, string.Empty, _styles.HeaderBar);
+
+        float y = rect.y + 11f;
+        float h = 30f;
+
+        GUI.Label(new Rect(rect.x + 14f, y, 180f, h), $"{Strings.Get("title")}  v{Plugin.PluginVersion}", _styles.TitleLabel);
+
+        var searchRect = new Rect(rect.x + 200f, y, 220f, h);
+        _searchQuery = GUI.TextField(searchRect, _searchQuery ?? string.Empty, _styles.TextField);
+        if (string.IsNullOrEmpty(_searchQuery))
         {
-            GUILayout.Label($"{Strings.Get("title")}  v{Plugin.PluginVersion}", _styles.TitleLabel, GUILayout.ExpandWidth(false));
-            GUILayout.Space(16);
-
-            // Search input
-            _searchQuery = GUILayout.TextField(_searchQuery ?? string.Empty, _styles.TextField, GUILayout.Width(220), GUILayout.Height(28));
-            if (string.IsNullOrEmpty(_searchQuery))
-            {
-                var lastRect = GUILayoutUtility.GetLastRect();
-                var hintRect = new Rect(lastRect.x + 8, lastRect.y, lastRect.width - 12, lastRect.height);
-                GUI.Label(hintRect, Strings.Get("search_placeholder"), _styles.SubtitleLabel);
-            }
-
-            GUILayout.Space(8);
-            if (GUILayout.Button(Strings.Get("refresh"), _styles.SmallButton, GUILayout.Height(28)))
-            {
-                RefreshModList(preserveSelection: true);
-            }
-
-            GUILayout.FlexibleSpace();
-
-            DrawLanguageButton("EN");
-            GUILayout.Space(4);
-            DrawLanguageButton("ES");
-            GUILayout.Space(4);
-            DrawLanguageButton("RU");
-
-            GUILayout.Space(12);
-            if (GUILayout.Button(Strings.Get("close"), _styles.Button, GUILayout.Height(28)))
-            {
-                CloseMenu();
-            }
+            GUI.Label(new Rect(searchRect.x + 8f, searchRect.y, searchRect.width - 12f, searchRect.height),
+                Strings.Get("search_placeholder"), _styles.SubtitleLabel);
         }
-        GUILayout.EndHorizontal();
+
+        if (GUI.Button(new Rect(searchRect.xMax + 8f, y, 88f, h), Strings.Get("refresh"), _styles.SmallButton))
+        {
+            RefreshModList(preserveSelection: true);
+        }
+
+        // Right-aligned controls: [EN] [ES] [RU]   [Close]
+        float closeW = 84f;
+        float closeX = rect.xMax - 14f - closeW;
+        if (GUI.Button(new Rect(closeX, y, closeW, h), Strings.Get("close"), _styles.Button))
+        {
+            CloseMenu();
+        }
+
+        float langW = 36f;
+        float ruX = closeX - 12f - langW;
+        float esX = ruX - 4f - langW;
+        float enX = esX - 4f - langW;
+
+        DrawLanguageButton(new Rect(enX, y, langW, h), "EN");
+        DrawLanguageButton(new Rect(esX, y, langW, h), "ES");
+        DrawLanguageButton(new Rect(ruX, y, langW, h), "RU");
     }
 
-    private void DrawLanguageButton(string langCode)
+    [HideFromIl2Cpp]
+    private void DrawLanguageButton(Rect rect, string langCode)
     {
         bool isCurrent = string.Equals(Strings.CurrentLanguage, langCode, StringComparison.OrdinalIgnoreCase);
         var style = isCurrent ? _styles.LangButtonActive : _styles.LangButton;
-        if (GUILayout.Button(langCode, style, GUILayout.Width(36), GUILayout.Height(28)))
+        if (GUI.Button(rect, langCode, style))
         {
             Strings.CurrentLanguage = langCode;
         }
     }
 
-    private void DrawMainBody(float totalPanelWidth)
+    [HideFromIl2Cpp]
+    private void DrawModListSidebar(Rect rect)
     {
-        float sidebarWidth = Mathf.Clamp(totalPanelWidth * 0.29f, 240f, 320f);
+        GUI.Box(rect, string.Empty, _styles.SidebarPanel);
 
-        GUILayout.BeginHorizontal(GUILayout.ExpandHeight(true));
+        float pad = 10f;
+        GUI.Label(new Rect(rect.x + pad, rect.y + 8f, rect.width - pad * 2f, 22f),
+            $"{Strings.Get("mods_header")} ({_mods.Count})", _styles.SubtitleLabel);
+
+        var filtered = GetFilteredMods();
+        var scrollViewRect = new Rect(rect.x + pad, rect.y + 34f, rect.width - pad * 2f, rect.height - 44f);
+
+        if (filtered.Count == 0)
         {
-            DrawModListSidebar(sidebarWidth);
-            DrawModConfigPanel();
+            GUI.Label(new Rect(scrollViewRect.x, scrollViewRect.y + 8f, scrollViewRect.width, 40f),
+                Strings.Get("no_mods_found"), _styles.MutedLabel);
+            return;
         }
-        GUILayout.EndHorizontal();
-    }
 
-    private void DrawModListSidebar(float width)
-    {
-        GUILayout.BeginVertical(_styles.SidebarPanel, GUILayout.Width(width), GUILayout.ExpandHeight(true));
+        const float itemH = 46f;
+        const float itemGap = 5f;
+        float totalH = filtered.Count * (itemH + itemGap);
+        float contentW = totalH > scrollViewRect.height ? scrollViewRect.width - 18f : scrollViewRect.width;
+
+        _modListScroll = GUI.BeginScrollView(scrollViewRect, _modListScroll, new Rect(0, 0, contentW, totalH));
         {
-            GUILayout.Label($"{Strings.Get("mods_header")} ({_mods.Count})", _styles.SubtitleLabel);
-            GUILayout.Space(6);
-
-            _modListScroll = GUILayout.BeginScrollView(_modListScroll, GUILayout.ExpandHeight(true));
+            float curY = 0f;
+            for (int i = 0; i < filtered.Count; i++)
             {
-                var filtered = GetFilteredMods();
-                if (filtered.Count == 0)
+                var mod = filtered[i];
+                bool isSelected = _selectedMod != null &&
+                                  string.Equals(_selectedMod.Guid, mod.Guid, StringComparison.OrdinalIgnoreCase);
+                int dirtyCount = _configEditor.GetPendingChangeCount(mod.Guid);
+
+                string label = mod.DisplayName;
+                if (dirtyCount > 0)
+                    label = $"* {label} ({dirtyCount})";
+
+                string metaLine = $"v{mod.Version}";
+                if (mod.HasEditableConfig)
+                    metaLine += $"  •  {Strings.Get("badge_cfg")}";
+
+                var style = isSelected ? _styles.ModItemButtonSelected : _styles.ModItemButton;
+                if (GUI.Button(new Rect(0, curY, contentW, itemH),
+                    $"{label}\n<size=10><color=#A5ACB8>{metaLine}</color></size>", style))
                 {
-                    GUILayout.Label(Strings.Get("no_mods_found"), _styles.MutedLabel);
+                    _selectedMod = mod;
+                    _configScroll = Vector2.zero;
                 }
-                else
-                {
-                    for (int i = 0; i < filtered.Count; i++)
-                    {
-                        var mod = filtered[i];
-                        bool isSelected = _selectedMod != null &&
-                                          string.Equals(_selectedMod.Guid, mod.Guid, StringComparison.OrdinalIgnoreCase);
-                        int dirtyCount = _configEditor.GetPendingChangeCount(mod.Guid);
 
-                        string label = mod.DisplayName;
-                        if (dirtyCount > 0)
-                            label = $"* {label} ({dirtyCount})";
-
-                        string metaLine = $"v{mod.Version}";
-                        if (mod.HasEditableConfig)
-                            metaLine += $"  •  {Strings.Get("badge_cfg")}";
-
-                        var style = isSelected ? _styles.ModItemButtonSelected : _styles.ModItemButton;
-                        if (GUILayout.Button($"{label}\n<size=10><color=#A5ACB8>{metaLine}</color></size>", style, GUILayout.ExpandWidth(true)))
-                        {
-                            _selectedMod = mod;
-                            _configScroll = Vector2.zero;
-                        }
-                    }
-                }
-            }
-            GUILayout.EndScrollView();
-        }
-        GUILayout.EndVertical();
-    }
-
-    private void DrawModConfigPanel()
-    {
-        GUILayout.BeginVertical(_styles.ContentPanel, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-        {
-            if (_selectedMod == null)
-            {
-                GUILayout.FlexibleSpace();
-                GUILayout.Label(Strings.Get("select_mod_hint"), _styles.MutedLabel);
-                GUILayout.FlexibleSpace();
-                GUILayout.EndVertical();
-                return;
-            }
-
-            // Mod Header
-            GUILayout.BeginHorizontal();
-            {
-                GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
-                {
-                    GUILayout.Label($"{_selectedMod.DisplayName}  v{_selectedMod.Version}", _styles.ModHeaderTitle);
-                    GUILayout.Label($"{Strings.Get("mod_guid")}: {_selectedMod.Guid}   •   {GetSourceLabel(_selectedMod.ConfigSource)}", _styles.SubtitleLabel);
-
-                    if (!string.IsNullOrWhiteSpace(_selectedMod.Description))
-                    {
-                        GUILayout.Space(4);
-                        GUILayout.Label(_selectedMod.Description, _styles.OptionDescLabel);
-                    }
-                }
-                GUILayout.EndVertical();
-
-                var options = _configEditor.GetOptionsForMod(_selectedMod);
-                if (options.Count > 0)
-                {
-                    if (GUILayout.Button(Strings.Get("reset_all"), _styles.SmallButton, GUILayout.Height(26)))
-                    {
-                        _configEditor.ResetModToDefaults(_selectedMod.Guid);
-                    }
-                }
-            }
-            GUILayout.EndHorizontal();
-
-            GUILayout.Space(8);
-
-            var modOptions = _configEditor.GetOptionsForMod(_selectedMod);
-            if (modOptions.Count == 0)
-            {
-                GUILayout.Space(20);
-                GUILayout.Label(Strings.Get("no_config"), _styles.MutedLabel);
-                GUILayout.FlexibleSpace();
-            }
-            else
-            {
-                _configScroll = GUILayout.BeginScrollView(_configScroll, GUILayout.ExpandHeight(true));
-                {
-                    string lastSection = null;
-                    for (int i = 0; i < modOptions.Count; i++)
-                    {
-                        var opt = modOptions[i];
-                        if (!string.Equals(lastSection, opt.Section, StringComparison.Ordinal))
-                        {
-                            lastSection = opt.Section;
-                            GUILayout.Label(lastSection, _styles.SectionHeader, GUILayout.ExpandWidth(true));
-                        }
-
-                        DrawOptionRow(opt);
-                    }
-                }
-                GUILayout.EndScrollView();
+                curY += itemH + itemGap;
             }
         }
-        GUILayout.EndVertical();
+        GUI.EndScrollView();
     }
 
-    private void DrawOptionRow(ConfigOptionModel opt)
+    [HideFromIl2Cpp]
+    private void DrawModConfigPanel(Rect rect)
     {
-        GUILayout.BeginVertical(_styles.OptionCard);
+        GUI.Box(rect, string.Empty, _styles.ContentPanel);
+
+        float pad = 16f;
+        float innerX = rect.x + pad;
+        float innerW = rect.width - pad * 2f;
+
+        if (_selectedMod == null)
         {
-            GUILayout.BeginHorizontal();
+            GUI.Label(new Rect(innerX, rect.y + rect.height * 0.45f, innerW, 30f),
+                Strings.Get("select_mod_hint"), _styles.MutedLabel);
+            return;
+        }
+
+        var modOptions = _configEditor.GetOptionsForMod(_selectedMod);
+
+        // Mod header
+        float headerY = rect.y + 12f;
+        float resetModW = 112f;
+        float titleW = modOptions.Count > 0 ? innerW - resetModW - 10f : innerW;
+
+        GUI.Label(new Rect(innerX, headerY, titleW, 24f),
+            $"{_selectedMod.DisplayName}  v{_selectedMod.Version}", _styles.ModHeaderTitle);
+
+        GUI.Label(new Rect(innerX, headerY + 24f, titleW, 20f),
+            $"{Strings.Get("mod_guid")}: {_selectedMod.Guid}   •   {GetSourceLabel(_selectedMod.ConfigSource)}",
+            _styles.SubtitleLabel);
+
+        if (modOptions.Count > 0)
+        {
+            if (GUI.Button(new Rect(rect.xMax - pad - resetModW, headerY + 4f, resetModW, 28f),
+                Strings.Get("reset_all"), _styles.SmallButton))
             {
-                // Left side: Key + Description
-                GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
-                {
-                    var keyText = opt.IsDirty ? $"* {opt.Key}" : opt.Key;
-                    GUILayout.Label(keyText, _styles.OptionKeyLabel);
-
-                    if (!string.IsNullOrWhiteSpace(opt.Description))
-                    {
-                        GUILayout.Label(opt.Description, _styles.OptionDescLabel);
-                    }
-                }
-                GUILayout.EndVertical();
-
-                GUILayout.Space(12);
-
-                // Right side: Interactive control + optional reset button
-                GUILayout.BeginHorizontal(GUILayout.Width(280));
-                {
-                    DrawOptionControl(opt);
-
-                    GUILayout.Space(6);
-                    GUI.enabled = !_showConfirmModal && opt.CanResetToDefault;
-                    if (GUILayout.Button(Strings.Get("reset"), _styles.SmallButton, GUILayout.Width(68), GUILayout.Height(26)))
-                    {
-                        opt.ResetToDefault();
-                    }
-                    GUI.enabled = !_showConfirmModal;
-                }
-                GUILayout.EndHorizontal();
-            }
-            GUILayout.EndHorizontal();
-
-            if (opt.HasValidationError)
-            {
-                GUILayout.Label(Strings.Get("invalid_number"), _styles.ErrorLabel);
+                _configEditor.ResetModToDefaults(_selectedMod.Guid);
             }
         }
-        GUILayout.EndVertical();
+
+        float nextY = headerY + 48f;
+        if (!string.IsNullOrWhiteSpace(_selectedMod.Description))
+        {
+            float descH = EstimateWrappedHeight(_selectedMod.Description, innerW, 15f, 18f);
+            GUI.Label(new Rect(innerX, nextY, innerW, descH), _selectedMod.Description, _styles.OptionDescLabel);
+            nextY += descH + 8f;
+        }
+        else
+        {
+            nextY += 6f;
+        }
+
+        if (modOptions.Count == 0)
+        {
+            GUI.Label(new Rect(innerX, nextY + 14f, innerW, 30f), Strings.Get("no_config"), _styles.MutedLabel);
+            return;
+        }
+
+        var scrollViewRect = new Rect(innerX, nextY, innerW, rect.yMax - nextY - 10f);
+        float contentW = scrollViewRect.width - 18f;
+        float totalH = MeasureOptionsTotalHeight(modOptions, contentW);
+
+        _configScroll = GUI.BeginScrollView(scrollViewRect, _configScroll, new Rect(0, 0, contentW, totalH));
+        {
+            float curY = 0f;
+            string lastSection = null;
+
+            for (int i = 0; i < modOptions.Count; i++)
+            {
+                var opt = modOptions[i];
+                if (!string.Equals(lastSection, opt.Section, StringComparison.Ordinal))
+                {
+                    if (lastSection != null)
+                        curY += 8f;
+
+                    lastSection = opt.Section;
+                    GUI.Label(new Rect(0, curY, contentW, 28f), lastSection, _styles.SectionHeader);
+                    curY += 34f;
+                }
+
+                float rowH = MeasureOptionRowHeight(opt, contentW);
+                DrawOptionRow(new Rect(0, curY, contentW, rowH), opt);
+                curY += rowH + 6f;
+            }
+        }
+        GUI.EndScrollView();
     }
 
-    private void DrawOptionControl(ConfigOptionModel opt)
+    [HideFromIl2Cpp]
+    private float MeasureOptionsTotalHeight(IReadOnlyList<ConfigOptionModel> options, float width)
+    {
+        float total = 0f;
+        string lastSection = null;
+
+        for (int i = 0; i < options.Count; i++)
+        {
+            var opt = options[i];
+            if (!string.Equals(lastSection, opt.Section, StringComparison.Ordinal))
+            {
+                if (lastSection != null)
+                    total += 8f;
+                lastSection = opt.Section;
+                total += 34f;
+            }
+
+            total += MeasureOptionRowHeight(opt, width) + 6f;
+        }
+
+        return total + 8f;
+    }
+
+    [HideFromIl2Cpp]
+    private float MeasureOptionRowHeight(ConfigOptionModel opt, float rowWidth)
+    {
+        float textW = Mathf.Max(140f, rowWidth - 310f);
+        float h = 24f; // key line
+        if (!string.IsNullOrWhiteSpace(opt.Description))
+            h += EstimateWrappedHeight(opt.Description, textW, 15f, 16f) + 2f;
+        if (opt.HasValidationError)
+            h += 18f;
+
+        return Mathf.Max(46f, h + 16f);
+    }
+
+    [HideFromIl2Cpp]
+    private void DrawOptionRow(Rect rect, ConfigOptionModel opt)
+    {
+        GUI.Box(rect, string.Empty, _styles.OptionCard);
+
+        float padX = 12f;
+        float padY = 8f;
+        float rightAreaW = 282f;
+        float leftW = Mathf.Max(120f, rect.width - rightAreaW - padX * 2f - 10f);
+
+        var keyText = opt.IsDirty ? $"* {opt.Key}" : opt.Key;
+        GUI.Label(new Rect(rect.x + padX, rect.y + padY, leftW, 22f), keyText, _styles.OptionKeyLabel);
+
+        float descY = rect.y + padY + 21f;
+        if (!string.IsNullOrWhiteSpace(opt.Description))
+        {
+            float descH = EstimateWrappedHeight(opt.Description, leftW, 15f, 16f);
+            GUI.Label(new Rect(rect.x + padX, descY, leftW, descH), opt.Description, _styles.OptionDescLabel);
+            descY += descH + 2f;
+        }
+
+        if (opt.HasValidationError)
+        {
+            GUI.Label(new Rect(rect.x + padX, descY, leftW, 18f), Strings.Get("invalid_number"), _styles.ErrorLabel);
+        }
+
+        // Right-aligned control + Reset button
+        float ctrlY = rect.y + (rect.height - 26f) * 0.5f;
+        float resetW = 70f;
+        float resetX = rect.xMax - padX - resetW;
+        float ctrlX = resetX - 8f - 204f;
+
+        DrawOptionControl(new Rect(ctrlX, ctrlY, 204f, 26f), opt);
+
+        bool prevEnabled = GUI.enabled;
+        GUI.enabled = !_showConfirmModal && opt.CanResetToDefault;
+        if (GUI.Button(new Rect(resetX, ctrlY, resetW, 26f), Strings.Get("reset"), _styles.SmallButton))
+        {
+            opt.ResetToDefault();
+        }
+        GUI.enabled = prevEnabled;
+    }
+
+    [HideFromIl2Cpp]
+    private void DrawOptionControl(Rect rect, ConfigOptionModel opt)
     {
         switch (opt.Kind)
         {
@@ -380,7 +438,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             {
                 bool current = string.Equals(opt.PendingValue, "true", StringComparison.OrdinalIgnoreCase);
                 var style = current ? _styles.ToggleOnButton : _styles.ToggleOffButton;
-                if (GUILayout.Button(current ? "ON" : "OFF", style, GUILayout.Width(200), GUILayout.Height(26)))
+                if (GUI.Button(rect, current ? "ON" : "OFF", style))
                 {
                     opt.PendingValue = current ? "false" : "true";
                     opt.HasValidationError = false;
@@ -393,16 +451,18 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
                 int idx = Array.FindIndex(opt.AcceptableValues, v => string.Equals(v, opt.PendingValue, StringComparison.OrdinalIgnoreCase));
                 if (idx < 0) idx = 0;
 
-                if (GUILayout.Button("<", _styles.SmallButton, GUILayout.Width(28), GUILayout.Height(26)))
+                const float arrowW = 28f;
+                if (GUI.Button(new Rect(rect.x, rect.y, arrowW, rect.height), "<", _styles.SmallButton))
                 {
                     idx = (idx - 1 + opt.AcceptableValues.Length) % opt.AcceptableValues.Length;
                     opt.PendingValue = opt.AcceptableValues[idx];
                     opt.HasValidationError = false;
                 }
 
-                GUILayout.Label(opt.AcceptableValues[idx], _styles.TextField, GUILayout.Width(138), GUILayout.Height(26));
+                GUI.Label(new Rect(rect.x + arrowW + 4f, rect.y, rect.width - arrowW * 2f - 8f, rect.height),
+                    opt.AcceptableValues[idx], _styles.TextField);
 
-                if (GUILayout.Button(">", _styles.SmallButton, GUILayout.Width(28), GUILayout.Height(26)))
+                if (GUI.Button(new Rect(rect.xMax - arrowW, rect.y, arrowW, rect.height), ">", _styles.SmallButton))
                 {
                     idx = (idx + 1) % opt.AcceptableValues.Length;
                     opt.PendingValue = opt.AcceptableValues[idx];
@@ -416,7 +476,10 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
                 if (!double.TryParse(opt.PendingValue, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed))
                     parsed = opt.MinValue;
 
-                float sliderVal = GUILayout.HorizontalSlider((float)parsed, (float)opt.MinValue, (float)opt.MaxValue, GUILayout.Width(128));
+                float sliderW = 128f;
+                float sliderVal = GUI.HorizontalSlider(
+                    new Rect(rect.x, rect.y + 6f, sliderW, rect.height - 6f),
+                    (float)parsed, (float)opt.MinValue, (float)opt.MaxValue);
                 int rounded = Mathf.RoundToInt(sliderVal);
                 if (Math.Abs(rounded - parsed) > 0.001)
                 {
@@ -425,7 +488,8 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
                 }
 
                 var style = opt.HasValidationError ? _styles.TextFieldError : _styles.TextField;
-                var edited = GUILayout.TextField(opt.PendingValue ?? string.Empty, style, GUILayout.Width(68), GUILayout.Height(26));
+                var edited = GUI.TextField(new Rect(rect.x + sliderW + 6f, rect.y, rect.width - sliderW - 6f, rect.height),
+                    opt.PendingValue ?? string.Empty, style);
                 if (!string.Equals(edited, opt.PendingValue, StringComparison.Ordinal))
                 {
                     opt.PendingValue = edited;
@@ -439,7 +503,10 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
                 if (!double.TryParse(opt.PendingValue, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed))
                     parsed = opt.MinValue;
 
-                float sliderVal = GUILayout.HorizontalSlider((float)parsed, (float)opt.MinValue, (float)opt.MaxValue, GUILayout.Width(128));
+                float sliderW = 128f;
+                float sliderVal = GUI.HorizontalSlider(
+                    new Rect(rect.x, rect.y + 6f, sliderW, rect.height - 6f),
+                    (float)parsed, (float)opt.MinValue, (float)opt.MaxValue);
                 if (Mathf.Abs(sliderVal - (float)parsed) > 0.0005f)
                 {
                     opt.PendingValue = sliderVal.ToString("0.###", CultureInfo.InvariantCulture);
@@ -447,7 +514,8 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
                 }
 
                 var style = opt.HasValidationError ? _styles.TextFieldError : _styles.TextField;
-                var edited = GUILayout.TextField(opt.PendingValue ?? string.Empty, style, GUILayout.Width(68), GUILayout.Height(26));
+                var edited = GUI.TextField(new Rect(rect.x + sliderW + 6f, rect.y, rect.width - sliderW - 6f, rect.height),
+                    opt.PendingValue ?? string.Empty, style);
                 if (!string.Equals(edited, opt.PendingValue, StringComparison.Ordinal))
                 {
                     opt.PendingValue = edited;
@@ -459,7 +527,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             default:
             {
                 var style = opt.HasValidationError ? _styles.TextFieldError : _styles.TextField;
-                var edited = GUILayout.TextField(opt.PendingValue ?? string.Empty, style, GUILayout.Width(200), GUILayout.Height(26));
+                var edited = GUI.TextField(rect, opt.PendingValue ?? string.Empty, style);
                 if (!string.Equals(edited, opt.PendingValue, StringComparison.Ordinal))
                 {
                     opt.PendingValue = edited;
@@ -470,124 +538,139 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         }
     }
 
-    private void DrawFooterBar()
+    [HideFromIl2Cpp]
+    private void DrawFooterBar(Rect rect)
     {
+        GUI.Box(rect, string.Empty, _styles.FooterBar);
+
         int pendingCount = _configEditor.GetPendingChangeCount();
         bool hasErrors = _configEditor.HasAnyValidationErrors();
 
-        GUILayout.BeginHorizontal(_styles.FooterBar, GUILayout.Height(48));
+        float y = rect.y + 11f;
+        float h = 30f;
+
+        float applyW = 130f;
+        float discardW = 110f;
+        float applyX = rect.xMax - 14f - applyW;
+        float discardX = applyX - 8f - discardW;
+        float statusW = discardX - rect.x - 24f;
+
+        if (Time.realtimeSinceStartup < _toastUntilTime && !string.IsNullOrEmpty(_toastMessage))
         {
-            if (Time.realtimeSinceStartup < _toastUntilTime && !string.IsNullOrEmpty(_toastMessage))
-            {
-                GUILayout.Label(_toastMessage, _styles.ToastLabel);
-            }
-            else if (pendingCount > 0)
-            {
-                string badge = pendingCount == 1
-                    ? Strings.Get("pending_changes_one")
-                    : Strings.Format("pending_changes_many", pendingCount);
-                GUILayout.Label(badge, _styles.DirtyBadgeLabel);
-            }
-            else
-            {
-                var hotkeyText = Plugin.ToggleHotkey?.Value ?? "F10";
-                GUILayout.Label($"{Strings.Get("no_pending_changes")}   •   {Strings.Format("hotkey_hint", hotkeyText)}", _styles.SubtitleLabel);
-            }
-
-            GUILayout.FlexibleSpace();
-
-            GUI.enabled = !_showConfirmModal && pendingCount > 0;
-            if (GUILayout.Button(Strings.Get("discard"), _styles.Button, GUILayout.Height(30), GUILayout.MinWidth(100)))
-            {
-                _configEditor.DiscardAll();
-            }
-
-            GUILayout.Space(8);
-            GUI.enabled = !_showConfirmModal && pendingCount > 0 && !hasErrors;
-            if (GUILayout.Button(Strings.Get("apply"), _styles.PrimaryButton, GUILayout.Height(30), GUILayout.MinWidth(120)))
-            {
-                _showConfirmModal = true;
-            }
-            GUI.enabled = !_showConfirmModal;
+            GUI.Label(new Rect(rect.x + 14f, y, statusW, h), _toastMessage, _styles.ToastLabel);
         }
-        GUILayout.EndHorizontal();
+        else if (pendingCount > 0)
+        {
+            string badge = pendingCount == 1
+                ? Strings.Get("pending_changes_one")
+                : Strings.Format("pending_changes_many", pendingCount);
+            GUI.Label(new Rect(rect.x + 14f, y, statusW, h), badge, _styles.DirtyBadgeLabel);
+        }
+        else
+        {
+            var hotkeyText = Plugin.ToggleHotkey?.Value ?? "F10";
+            GUI.Label(new Rect(rect.x + 14f, y, statusW, h),
+                $"{Strings.Get("no_pending_changes")}   •   {Strings.Format("hotkey_hint", hotkeyText)}",
+                _styles.SubtitleLabel);
+        }
+
+        bool prevEnabled = GUI.enabled;
+
+        GUI.enabled = !_showConfirmModal && pendingCount > 0;
+        if (GUI.Button(new Rect(discardX, y, discardW, h), Strings.Get("discard"), _styles.Button))
+        {
+            _configEditor.DiscardAll();
+        }
+
+        GUI.enabled = !_showConfirmModal && pendingCount > 0 && !hasErrors;
+        if (GUI.Button(new Rect(applyX, y, applyW, h), Strings.Get("apply"), _styles.PrimaryButton))
+        {
+            _showConfirmModal = true;
+        }
+
+        GUI.enabled = prevEnabled;
     }
 
+    [HideFromIl2Cpp]
     private void DrawConfirmModal()
     {
-        GUI.Box(new Rect(0, 0, Screen.width, Screen.height), GUIContent.none, _styles.ModalBackdrop);
+        GUI.Box(new Rect(0, 0, Screen.width, Screen.height), string.Empty, _styles.ModalBackdrop);
 
-        float modalWidth = Mathf.Min(540f, Screen.width - 40f);
-        float modalHeight = Mathf.Min(380f, Screen.height - 40f);
-        var modalRect = new Rect(
-            (Screen.width - modalWidth) * 0.5f,
-            (Screen.height - modalHeight) * 0.5f,
-            modalWidth,
-            modalHeight);
+        float modalW = Mathf.Min(560f, Screen.width - 40f);
+        float modalH = Mathf.Min(390f, Screen.height - 40f);
+        float modalX = (Screen.width - modalW) * 0.5f;
+        float modalY = (Screen.height - modalH) * 0.5f;
+        var modalRect = new Rect(modalX, modalY, modalW, modalH);
+
+        GUI.Box(modalRect, string.Empty, _styles.ModalCard);
+
+        float pad = 20f;
+        float innerX = modalX + pad;
+        float innerW = modalW - pad * 2f;
+        float curY = modalY + 18f;
+
+        GUI.Label(new Rect(innerX, curY, innerW, 28f), Strings.Get("confirm_title"), _styles.TitleLabel);
+        curY += 36f;
+
+        var warnRect = new Rect(innerX, curY, innerW, 64f);
+        GUI.Box(warnRect, string.Empty, _styles.WarningBox);
+        GUI.Label(new Rect(warnRect.x + 12f, warnRect.y + 10f, warnRect.width - 24f, warnRect.height - 16f),
+            Strings.Get("confirm_warning"), _styles.WarningText);
+        curY += 74f;
 
         var modifiedMods = _configEditor.GetModifiedMods(_mods);
+        GUI.Label(new Rect(innerX, curY, innerW, 22f),
+            Strings.Format("confirm_summary_header", modifiedMods.Count), _styles.SubtitleLabel);
+        curY += 26f;
 
-        GUILayout.BeginArea(modalRect, _styles.ModalCard);
-        GUILayout.BeginVertical();
+        float btnBarH = 36f;
+        float listH = Mathf.Max(60f, modalRect.yMax - pad - btnBarH - 14f - curY);
+        var listRect = new Rect(innerX, curY, innerW, listH);
+        float contentH = modifiedMods.Count * 24f + 4f;
+        float contentW = contentH > listH ? innerW - 18f : innerW;
+
+        _modalScroll = GUI.BeginScrollView(listRect, _modalScroll, new Rect(0, 0, contentW, contentH));
         {
-            GUILayout.Label(Strings.Get("confirm_title"), _styles.TitleLabel);
-            GUILayout.Space(6);
-
-            // Prominent restart / unsaved progress warning
-            GUILayout.BeginVertical(_styles.WarningBox);
+            for (int i = 0; i < modifiedMods.Count; i++)
             {
-                GUILayout.Label(Strings.Get("confirm_warning"), _styles.WarningText);
+                var mod = modifiedMods[i];
+                int count = _configEditor.GetPendingChangeCount(mod.Guid);
+                GUI.Label(new Rect(4f, i * 24f, contentW - 8f, 22f),
+                    $"•  {mod.DisplayName} (v{mod.Version}) — {count}", _styles.OptionKeyLabel);
             }
-            GUILayout.EndVertical();
-
-            GUILayout.Label(Strings.Format("confirm_summary_header", modifiedMods.Count), _styles.SubtitleLabel);
-            GUILayout.Space(4);
-
-            _modalScroll = GUILayout.BeginScrollView(_modalScroll, GUILayout.ExpandHeight(true));
-            {
-                for (int i = 0; i < modifiedMods.Count; i++)
-                {
-                    var mod = modifiedMods[i];
-                    int count = _configEditor.GetPendingChangeCount(mod.Guid);
-                    GUILayout.Label($"•  {mod.DisplayName} (v{mod.Version}) — {count}", _styles.OptionKeyLabel);
-                }
-            }
-            GUILayout.EndScrollView();
-
-            GUILayout.Space(12);
-
-            GUILayout.BeginHorizontal();
-            {
-                if (GUILayout.Button(Strings.Get("confirm_cancel"), _styles.Button, GUILayout.Height(34)))
-                {
-                    _showConfirmModal = false;
-                }
-
-                GUILayout.FlexibleSpace();
-
-                if (GUILayout.Button(Strings.Get("confirm_save_only"), _styles.Button, GUILayout.Height(34)))
-                {
-                    _configEditor.ApplyAllChanges(_mods);
-                    _showConfirmModal = false;
-                    ShowToast(Strings.Get("saved_toast"));
-                }
-
-                GUILayout.Space(8);
-
-                if (GUILayout.Button(Strings.Get("confirm_apply_restart"), _styles.DangerButton, GUILayout.Height(34)))
-                {
-                    _configEditor.ApplyAllChanges(_mods);
-                    _showConfirmModal = false;
-                    ShowToast(Strings.Get("restarting_toast"));
-                    RestartService.RestartGame();
-                }
-            }
-            GUILayout.EndHorizontal();
         }
-        GUILayout.EndVertical();
-        GUILayout.EndArea();
+        GUI.EndScrollView();
+
+        float btnY = modalRect.yMax - pad - btnBarH;
+        float cancelW = 100f;
+        float restartW = 175f;
+        float saveOnlyW = 145f;
+
+        if (GUI.Button(new Rect(innerX, btnY, cancelW, btnBarH), Strings.Get("confirm_cancel"), _styles.Button))
+        {
+            _showConfirmModal = false;
+        }
+
+        float restartX = modalRect.xMax - pad - restartW;
+        float saveOnlyX = restartX - 8f - saveOnlyW;
+
+        if (GUI.Button(new Rect(saveOnlyX, btnY, saveOnlyW, btnBarH), Strings.Get("confirm_save_only"), _styles.Button))
+        {
+            _configEditor.ApplyAllChanges(_mods);
+            _showConfirmModal = false;
+            ShowToast(Strings.Get("saved_toast"));
+        }
+
+        if (GUI.Button(new Rect(restartX, btnY, restartW, btnBarH), Strings.Get("confirm_apply_restart"), _styles.DangerButton))
+        {
+            _configEditor.ApplyAllChanges(_mods);
+            _showConfirmModal = false;
+            ShowToast(Strings.Get("restarting_toast"));
+            RestartService.RestartGame();
+        }
     }
 
+    [HideFromIl2Cpp]
     private List<ModEntry> GetFilteredMods()
     {
         if (string.IsNullOrWhiteSpace(_searchQuery))
@@ -599,6 +682,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             m.Guid.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
     }
 
+    [HideFromIl2Cpp]
     private static string GetSourceLabel(ConfigSourceKind source)
     {
         return source switch
@@ -607,5 +691,22 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             ConfigSourceKind.DiskCfgFile => Strings.Get("mod_source_file"),
             _ => Strings.Get("mod_source_none")
         };
+    }
+
+    [HideFromIl2Cpp]
+    private static float EstimateWrappedHeight(string text, float width, float lineHeight, float minHeight)
+    {
+        if (string.IsNullOrEmpty(text))
+            return minHeight;
+
+        int charsPerLine = Mathf.Max(18, Mathf.FloorToInt(width / 6.8f));
+        int lines = 0;
+        var paragraphs = text.Split('\n');
+        for (int i = 0; i < paragraphs.Length; i++)
+        {
+            lines += Mathf.Max(1, Mathf.CeilToInt(paragraphs[i].Length / (float)charsPerLine));
+        }
+
+        return Mathf.Max(minHeight, lines * lineHeight + 4f);
     }
 }
