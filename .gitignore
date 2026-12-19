@@ -1,0 +1,35 @@
+# Build outputs
+bin/
+obj/
+out/
+dist/
+releases/
+
+# IDE / Editors
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+
+# Local overrides
+Directory.Build.props.user
+local.props
+
+# NEVER commit game files, interop DLLs, decompiled code, or binaries
+*.dll
+*.exe
+*.pdb
+*.zip
+interop/
+unity-libs/
+BepInEx/
+GameAssembly*
+Red Life_Data/
+
+# OS files
+.DS_Store
+Thumbs.db
