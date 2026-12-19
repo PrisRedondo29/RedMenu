@@ -1,354 +1,262 @@
 using System;
 using System.Collections.Generic;
-using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace RedMenu.UI;
 
 /// <summary>
-/// Standalone hybrid uGUI launcher button owned entirely by RedMenu.
-/// Lives in its own ScreenSpaceOverlay Canvas (zero modification to game UI hierarchies
-/// or scripts), borrows the game's metallic plate Sprite and TMP_FontAsset at runtime
-/// for a native look, and shows only when a real game menu is visible on screen.
+/// Attaches a clean, script-free uGUI "MODS" button directly into Red Life's native
+/// Main Menu container (MenuCanvas/.../Panel) and Pause Menu container (PauseCanvas/SidePanel).
+/// Because it is a direct child of the game's own menu container, visibility is 100%
+/// synchronized at 0ms delay (never shown on loading screens or during gameplay) while
+/// borrowing the exact native Legacy UI font ('TekturCond-Black') and button dimensions.
 /// </summary>
 internal sealed class ModsLauncherOverlay
 {
-    private const string RootName = "RedMenu_LauncherCanvas";
+    private const string ButtonName = "RedMenu_ModsButton";
 
-    private static readonly Color ActiveRedColor = new(0.84f, 0.20f, 0.18f, 1f);
-    private static readonly Color PressedRedColor = new(0.66f, 0.14f, 0.14f, 1f);
-    private static readonly Color FallbackPlateColor = new(0.92f, 0.90f, 0.84f, 0.97f);
-    private static readonly Color DarkTextColor = new(0.11f, 0.11f, 0.11f, 1f);
+    private static readonly Color PlateNormalColor = new(0.92f, 0.90f, 0.84f, 0.98f);
+    private static readonly Color PlateHoverColor = new(0.85f, 0.16f, 0.15f, 1.0f);
+    private static readonly Color PlatePressedColor = new(0.65f, 0.10f, 0.10f, 1.0f);
+    private static readonly Color TextDarkColor = new(0.11f, 0.11f, 0.11f, 1.0f);
 
-    private static readonly HashSet<string> GameMenuButtonLabels = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> AnchorLabels = new(StringComparer.OrdinalIgnoreCase)
     {
-        // Main Menu
-        "CONTINUAR", "CONTINUE", "ПРОДОЛЖИТЬ",
-        "NUEVA PARTIDA", "NEW GAME", "НОВАЯ ИГРА",
-        // Pause Menu
-        "REANUDAR", "RESUME",
-        "SALIR AL MENÚ", "SALIR AL MENU", "MAIN MENU", "В ГЛАВНОЕ МЕНЮ",
-        // Options / Settings
-        "OPCIONES", "OPTIONS", "НАСТРОЙКИ",
-        "CONTROLES", "CONTROLS", "УПРАВЛЕНИЕ"
+        "OPCIONES", "OPTIONS", "НАСТРОЙКИ"
     };
 
-    private readonly Action _onToggleMenu;
+    private readonly Action _onOpenMenu;
+    private string _lastSceneName = string.Empty;
+    private bool _attachedInCurrentScene;
+    private float _nextAttachAttemptTime;
 
-    private GameObject _root;
-    private Button _button;
-    private Image _buttonImage;
-    private TextMeshProUGUI _buttonLabel;
-
-    private bool _hasNativeFont;
-    private bool _hasNativeSprite;
-    private bool _lastRedMenuOpen;
-    private float _nextScanTime;
-
-    public ModsLauncherOverlay(Action onToggleMenu)
+    public ModsLauncherOverlay(Action onOpenMenu)
     {
-        _onToggleMenu = onToggleMenu;
+        _onOpenMenu = onOpenMenu;
     }
 
     public void Tick(bool redMenuIsOpen)
     {
-        if (redMenuIsOpen)
+        var sceneName = SceneManager.GetActiveScene().name ?? string.Empty;
+        if (!string.Equals(sceneName, _lastSceneName, StringComparison.Ordinal))
         {
-            if (_root != null)
-            {
-                SetVisible(true);
-                if (!_lastRedMenuOpen)
-                    ApplyVisualState(isSelected: true);
-            }
-            _lastRedMenuOpen = true;
-            return;
+            _lastSceneName = sceneName;
+            _attachedInCurrentScene = false;
+            _nextAttachAttemptTime = 0f;
         }
 
-        if (_lastRedMenuOpen)
-        {
-            _lastRedMenuOpen = false;
-            ApplyVisualState(isSelected: false);
-            _nextScanTime = 0f;
-        }
-
-        // While playing in first-person or on locked-cursor loading screens, never show the button.
-        if (!Cursor.visible || Cursor.lockState != CursorLockMode.None)
-        {
-            SetVisible(false);
+        if (_attachedInCurrentScene || redMenuIsOpen)
             return;
-        }
 
         float now = Time.realtimeSinceStartup;
-        if (now < _nextScanTime)
+        if (now < _nextAttachAttemptTime)
             return;
 
-        _nextScanTime = now + 0.30f;
+        _nextAttachAttemptTime = now + 0.4f;
 
         try
         {
-            var referenceButton = FindVisibleGameMenuButton();
-            if (referenceButton == null)
-            {
-                SetVisible(false);
-                return;
-            }
-
-            EnsureCreated();
-
-            if (!_hasNativeFont || !_hasNativeSprite)
-                TryBorrowNativeVisuals(referenceButton);
-
-            ApplyVisualState(isSelected: false);
-            SetVisible(true);
+            TryAttachToMenuContainer(sceneName);
         }
         catch (Exception ex)
         {
-            Plugin.Logger?.LogWarning($"ModsLauncherOverlay tick error: {ex.Message}");
+            Plugin.Logger?.LogWarning($"ModsLauncherOverlay attach error: {ex.Message}");
         }
     }
 
-    private void SetVisible(bool visible)
+    private void TryAttachToMenuContainer(string sceneName)
     {
-        if (_root != null && _root.activeSelf != visible)
-            _root.SetActive(visible);
-    }
-
-    private void EnsureCreated()
-    {
-        if (_root != null)
-            return;
-
-        _root = new GameObject(RootName);
-        UnityEngine.Object.DontDestroyOnLoad(_root);
-
-        var canvas = _root.AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        // Sit slightly above ClickBlockerOverlay (32700) so the active red MODS button remains clickable to close.
-        canvas.sortingOrder = 32750;
-
-        var scaler = _root.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 0.5f;
-
-        _root.AddComponent<GraphicRaycaster>();
-
-        var btnObj = new GameObject("ModsLauncherButton");
-        btnObj.transform.SetParent(_root.transform, false);
-
-        var btnRt = btnObj.AddComponent<RectTransform>();
-        btnRt.anchorMin = Vector2.zero;
-        btnRt.anchorMax = Vector2.zero;
-        btnRt.pivot = Vector2.zero;
-        btnRt.anchoredPosition = new Vector2(92f, 108f);
-        btnRt.sizeDelta = new Vector2(280f, 56f);
-
-        _buttonImage = btnObj.AddComponent<Image>();
-        _buttonImage.color = FallbackPlateColor;
-        _buttonImage.raycastTarget = true;
-
-        _button = btnObj.AddComponent<Button>();
-        _button.targetGraphic = _buttonImage;
-        _button.transition = Selectable.Transition.ColorTint;
-        _button.onClick.AddListener((UnityAction)(() => _onToggleMenu?.Invoke()));
-
-        var labelObj = new GameObject("Label");
-        labelObj.transform.SetParent(btnObj.transform, false);
-
-        var labelRt = labelObj.AddComponent<RectTransform>();
-        labelRt.anchorMin = Vector2.zero;
-        labelRt.anchorMax = Vector2.one;
-        labelRt.offsetMin = Vector2.zero;
-        labelRt.offsetMax = Vector2.zero;
-
-        _buttonLabel = labelObj.AddComponent<TextMeshProUGUI>();
-        _buttonLabel.text = "MODS";
-        _buttonLabel.alignment = TextAlignmentOptions.Center;
-        _buttonLabel.fontSize = 30f;
-        _buttonLabel.fontStyle = FontStyles.Bold;
-        _buttonLabel.color = DarkTextColor;
-        _buttonLabel.raycastTarget = false;
-
-        ApplyVisualState(isSelected: false);
-        _root.SetActive(false);
-    }
-
-    private void ApplyVisualState(bool isSelected)
-    {
-        if (_button == null || _buttonImage == null || _buttonLabel == null)
-            return;
-
-        var baseNormal = _hasNativeSprite ? Color.white : FallbackPlateColor;
-        var colors = _button.colors;
-        colors.colorMultiplier = 1f;
-        colors.fadeDuration = 0.08f;
-
-        if (isSelected)
-        {
-            colors.normalColor = ActiveRedColor;
-            colors.highlightedColor = ActiveRedColor;
-            colors.selectedColor = ActiveRedColor;
-            colors.pressedColor = PressedRedColor;
-            _buttonLabel.color = Color.white;
-        }
-        else
-        {
-            colors.normalColor = baseNormal;
-            colors.highlightedColor = ActiveRedColor;
-            colors.selectedColor = baseNormal;
-            colors.pressedColor = PressedRedColor;
-            _buttonLabel.color = DarkTextColor;
-        }
-
-        _button.colors = colors;
-        _buttonImage.color = isSelected ? ActiveRedColor : baseNormal;
-    }
-
-    private void TryBorrowNativeVisuals(Button referenceButton)
-    {
-        if (referenceButton == null || _buttonImage == null || _buttonLabel == null)
-            return;
-
-        if (!_hasNativeFont)
-        {
-            TMP_Text refTmp = referenceButton.GetComponentInChildren<TextMeshProUGUI>(true);
-            if (refTmp == null)
-                refTmp = referenceButton.GetComponentInChildren<TMP_Text>(true);
-
-            if (refTmp != null && refTmp.font != null)
-            {
-                _buttonLabel.font = refTmp.font;
-                if (refTmp.fontSharedMaterial != null)
-                    _buttonLabel.fontSharedMaterial = refTmp.fontSharedMaterial;
-                _buttonLabel.fontSize = Mathf.Clamp(refTmp.fontSize, 24f, 36f);
-                _hasNativeFont = true;
-                Plugin.Logger?.LogInfo($"ModsLauncherOverlay borrowed native font: '{refTmp.font.name}'.");
-            }
-        }
-
-        if (!_hasNativeSprite)
-        {
-            Image bestImage = FindBestPlateImage(referenceButton);
-            if (bestImage != null && bestImage.sprite != null)
-            {
-                _buttonImage.sprite = bestImage.sprite;
-                _buttonImage.type = bestImage.type;
-                _buttonImage.preserveAspect = false;
-                _buttonImage.color = Color.white;
-                _hasNativeSprite = true;
-                Plugin.Logger?.LogInfo($"ModsLauncherOverlay borrowed native plate sprite: '{bestImage.sprite.name}'.");
-            }
-        }
-    }
-
-    private static Image FindBestPlateImage(Button referenceButton)
-    {
-        if (referenceButton.targetGraphic != null)
-        {
-            var targetImg = referenceButton.targetGraphic.TryCast<Image>();
-            if (targetImg != null && targetImg.sprite != null)
-                return targetImg;
-        }
-
-        var selfImg = referenceButton.GetComponent<Image>();
-        if (selfImg != null && selfImg.sprite != null)
-            return selfImg;
-
-        var childImages = referenceButton.GetComponentsInChildren<Image>(true);
-        if (childImages != null)
-        {
-            Image best = null;
-            float bestArea = 0f;
-            for (int i = 0; i < childImages.Length; i++)
-            {
-                var img = childImages[i];
-                if (img == null || img.sprite == null)
-                    continue;
-
-                var rt = img.rectTransform;
-                float area = rt != null ? Mathf.Abs(rt.rect.width * rt.rect.height) : 1f;
-                if (area >= bestArea)
-                {
-                    bestArea = area;
-                    best = img;
-                }
-            }
-
-            if (best != null)
-                return best;
-        }
-
-        return null;
-    }
-
-    private Button FindVisibleGameMenuButton()
-    {
-        var buttons = UnityEngine.Object.FindObjectsOfType<Button>(false);
+        // Include inactive objects so PauseCanvas/SidePanel is attached immediately upon entering
+        // GameLevel, ready with 0ms delay the very first time the user presses Esc.
+        var buttons = UnityEngine.Object.FindObjectsOfType<Button>(true);
         if (buttons == null || buttons.Length == 0)
-            return null;
+            return;
 
         for (int i = 0; i < buttons.Length; i++)
         {
             var btn = buttons[i];
-            if (btn == null || !btn.gameObject.activeInHierarchy || !btn.interactable)
+            if (btn == null || btn.transform.parent == null)
                 continue;
 
-            if (_root != null && btn.transform.IsChildOf(_root.transform))
+            var parent = btn.transform.parent;
+
+            // Only attach to the Main Menu ('Panel' under MenuCanvas) or Pause Menu ('SidePanel' under PauseCanvas).
+            if (!IsTargetMenuContainer(parent))
                 continue;
 
-            if (!IsButtonActuallyVisible(btn))
+            var legacyText = btn.GetComponentInChildren<Text>(true);
+            var label = legacyText != null ? legacyText.text?.Trim() : null;
+            if (string.IsNullOrEmpty(label) || !AnchorLabels.Contains(label))
                 continue;
 
-            var label = ReadButtonText(btn);
-            if (!string.IsNullOrEmpty(label) && GameMenuButtonLabels.Contains(label))
-                return btn;
+            if (parent.Find(ButtonName) != null)
+            {
+                _attachedInCurrentScene = true;
+                return;
+            }
+
+            CreateCleanModsButton(btn, parent, legacyText, sceneName);
+            _attachedInCurrentScene = true;
+            return;
         }
-
-        return null;
     }
 
-    private static bool IsButtonActuallyVisible(Button btn)
+    private static bool IsTargetMenuContainer(Transform container)
     {
-        var cur = btn.transform;
+        if (container == null)
+            return false;
+
+        bool isPanel = string.Equals(container.name, "Panel", StringComparison.OrdinalIgnoreCase);
+        bool isSidePanel = string.Equals(container.name, "SidePanel", StringComparison.OrdinalIgnoreCase);
+        if (!isPanel && !isSidePanel)
+            return false;
+
+        var cur = container.parent;
         while (cur != null)
         {
-            if (!cur.gameObject.activeSelf)
-                return false;
-
-            var canvas = cur.GetComponent<Canvas>();
-            if (canvas != null && !canvas.enabled)
-                return false;
-
-            var cg = cur.GetComponent<CanvasGroup>();
-            if (cg != null && (cg.alpha < 0.5f || !cg.interactable || !cg.blocksRaycasts))
-                return false;
-
+            if (string.Equals(cur.name, "MenuCanvas", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(cur.name, "PauseCanvas", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
             cur = cur.parent;
         }
 
-        var graphic = btn.targetGraphic;
-        if (graphic != null && (!graphic.enabled || graphic.color.a < 0.1f))
-            return false;
-
-        return true;
+        return false;
     }
 
-    private static string ReadButtonText(Button btn)
+    private void CreateCleanModsButton(Button anchorBtn, Transform container, Text anchorText, string sceneName)
     {
-        var tmp = btn.GetComponentInChildren<TextMeshProUGUI>(true);
-        if (tmp != null && !string.IsNullOrWhiteSpace(tmp.text))
-            return tmp.text.Trim();
+        var anchorRt = anchorBtn.GetComponent<RectTransform>();
+        if (anchorRt == null)
+            return;
 
-        var tmpBase = btn.GetComponentInChildren<TMP_Text>(true);
-        if (tmpBase != null && !string.IsNullOrWhiteSpace(tmpBase.text))
-            return tmpBase.text.Trim();
+        // Compute clean placement below the lowest button in this container (e.g. SALIR / SALIR AL MENÚ).
+        float width = anchorRt.rect.width > 10f ? anchorRt.rect.width : 430f;
+        float height = anchorRt.rect.height > 10f ? anchorRt.rect.height : 68f;
+        float alignX = anchorRt.localPosition.x;
+        float lowestY = anchorRt.localPosition.y;
 
-        var uiText = btn.GetComponentInChildren<Text>(true);
-        if (uiText != null && !string.IsNullOrWhiteSpace(uiText.text))
-            return uiText.text.Trim();
+        for (int i = 0; i < container.childCount; i++)
+        {
+            var child = container.GetChild(i);
+            if (child == null || child.GetComponent<Button>() == null)
+                continue;
 
-        return null;
+            var rt = child.GetComponent<RectTransform>();
+            if (rt == null)
+                continue;
+
+            if (Mathf.Abs(rt.localPosition.x - alignX) > 80f)
+                continue;
+
+            if (rt.localPosition.y < lowestY)
+                lowestY = rt.localPosition.y;
+        }
+
+        // Leave a clear visual gap (~36px) below SALIR so MODS stands out cleanly.
+        const float gapBelowSalir = 36f;
+        float targetY = lowestY - height - gapBelowSalir;
+
+        var btnObj = new GameObject(ButtonName);
+        btnObj.transform.SetParent(container, false);
+
+        var btnRt = btnObj.AddComponent<RectTransform>();
+        btnRt.anchorMin = anchorRt.anchorMin;
+        btnRt.anchorMax = anchorRt.anchorMax;
+        btnRt.pivot = anchorRt.pivot;
+        btnRt.sizeDelta = new Vector2(width, height);
+        btnRt.localScale = Vector3.one;
+        btnRt.localPosition = new Vector3(alignX, targetY, anchorRt.localPosition.z);
+
+        // Background plate (borrows native sprite/material if present, otherwise uses matching cream/red plate).
+        var plateImg = btnObj.AddComponent<Image>();
+        plateImg.raycastTarget = true;
+
+        bool hasNativePlate = TryBorrowPlateGraphics(anchorBtn, plateImg);
+        var normalColor = hasNativePlate ? Color.white : PlateNormalColor;
+        plateImg.color = normalColor;
+
+        // Subtle left red accent bar matching Red Life's visual identity.
+        var accentObj = new GameObject("AccentBar");
+        accentObj.transform.SetParent(btnObj.transform, false);
+        var accentRt = accentObj.AddComponent<RectTransform>();
+        accentRt.anchorMin = new Vector2(0f, 0f);
+        accentRt.anchorMax = new Vector2(0f, 1f);
+        accentRt.pivot = new Vector2(0f, 0.5f);
+        accentRt.anchoredPosition = Vector2.zero;
+        accentRt.sizeDelta = new Vector2(8f, 0f);
+        var accentImg = accentObj.AddComponent<Image>();
+        accentImg.color = PlateHoverColor;
+        accentImg.raycastTarget = false;
+
+        // Clean Unity Button with zero game scripts attached.
+        var button = btnObj.AddComponent<Button>();
+        button.targetGraphic = plateImg;
+        button.transition = Selectable.Transition.ColorTint;
+
+        var colors = button.colors;
+        colors.normalColor = normalColor;
+        colors.highlightedColor = PlateHoverColor;
+        colors.pressedColor = PlatePressedColor;
+        colors.selectedColor = normalColor;
+        colors.colorMultiplier = 1f;
+        colors.fadeDuration = 0.08f;
+        button.colors = colors;
+
+        button.onClick.AddListener((UnityAction)(() => _onOpenMenu?.Invoke()));
+
+        // Label using the exact native Legacy UI font ('TekturCond-Black', size 40).
+        var textObj = new GameObject("Label");
+        textObj.transform.SetParent(btnObj.transform, false);
+        var textRt = textObj.AddComponent<RectTransform>();
+        textRt.anchorMin = Vector2.zero;
+        textRt.anchorMax = Vector2.one;
+        textRt.offsetMin = Vector2.zero;
+        textRt.offsetMax = Vector2.zero;
+
+        var text = textObj.AddComponent<Text>();
+        text.text = "MODS";
+        text.alignment = TextAnchor.MiddleCenter;
+        text.raycastTarget = false;
+        text.color = TextDarkColor;
+
+        if (anchorText != null && anchorText.font != null)
+        {
+            text.font = anchorText.font;
+            text.fontSize = anchorText.fontSize > 0 ? anchorText.fontSize : 40;
+            text.fontStyle = anchorText.fontStyle;
+        }
+        else
+        {
+            text.fontSize = 36;
+            text.fontStyle = FontStyle.Bold;
+        }
+
+        Plugin.Logger?.LogInfo(
+            $"Attached native-synced MODS button to '{sceneName}/{container.name}' (font: '{text.font?.name ?? "default"}').");
+    }
+
+    private static bool TryBorrowPlateGraphics(Button anchorBtn, Image targetImg)
+    {
+        var images = anchorBtn.GetComponentsInChildren<Image>(true);
+        if (images != null)
+        {
+            for (int i = 0; i < images.Length; i++)
+            {
+                var img = images[i];
+                if (img == null || img.sprite == null)
+                    continue;
+
+                targetImg.sprite = img.sprite;
+                targetImg.type = img.type;
+                return true;
+            }
+        }
+
+        return false;
     }
 }
