@@ -298,8 +298,58 @@ internal sealed class ConfigEditorService
         }
         else
         {
-            opt.Kind = ConfigOptionKind.Text;
+            if (TryInferLanguageChoices(opt, out var langChoices))
+            {
+                opt.Kind = ConfigOptionKind.Choice;
+                opt.AcceptableValues = langChoices;
+            }
+            else
+            {
+                opt.Kind = ConfigOptionKind.Text;
+            }
         }
+    }
+
+    private static bool TryInferLanguageChoices(ConfigOptionModel opt, out string[] choices)
+    {
+        choices = null;
+        if (opt == null)
+            return false;
+
+        bool isLangKey = string.Equals(opt.Key, "Language", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(opt.Key, "Lang", StringComparison.OrdinalIgnoreCase);
+        if (!isLangKey)
+            return false;
+
+        var known = new List<string>();
+        bool hasAuto = string.Equals(opt.DefaultValue, "auto", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(opt.OriginalValue, "auto", StringComparison.OrdinalIgnoreCase);
+        if (hasAuto)
+            known.Add("auto");
+
+        // Keep standard lowercase codes when the mod uses lowercase defaults like "auto"/"en"/"ru".
+        bool useUpper = !string.IsNullOrEmpty(opt.OriginalValue) &&
+                        opt.OriginalValue.Length == 2 &&
+                        char.IsUpper(opt.OriginalValue[0]);
+
+        string[] defaults = useUpper
+            ? new[] { "EN", "ES", "RU" }
+            : new[] { "en", "es", "ru" };
+
+        foreach (var code in defaults)
+        {
+            if (!known.Contains(code, StringComparer.OrdinalIgnoreCase))
+                known.Add(code);
+        }
+
+        if (!string.IsNullOrWhiteSpace(opt.OriginalValue) &&
+            !known.Contains(opt.OriginalValue, StringComparer.OrdinalIgnoreCase))
+        {
+            known.Add(opt.OriginalValue);
+        }
+
+        choices = known.ToArray();
+        return true;
     }
 
     private static List<ConfigOptionModel> LoadFromDiskCfg(ModEntry mod)

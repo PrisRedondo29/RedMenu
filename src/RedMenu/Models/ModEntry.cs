@@ -32,9 +32,6 @@ internal sealed class ModEntry
             if (!string.IsNullOrWhiteSpace(ConfigFilePath) && System.IO.File.Exists(ConfigFilePath))
                 return ConfigSourceKind.DiskCfgFile;
 
-            if (LiveConfig != null)
-                return ConfigSourceKind.LiveConfigFile;
-
             return ConfigSourceKind.None;
         }
     }

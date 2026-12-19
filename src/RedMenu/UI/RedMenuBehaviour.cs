@@ -602,14 +602,17 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             parsed = opt.MinValue;
 
         double span = Math.Max(0.0001, opt.MaxValue - opt.MinValue);
-        double step = isFloat ? Math.Max(0.05, Math.Round(span / 20.0, 2)) : Math.Max(1.0, Math.Round(span / 20.0));
+        double step = ComputeNiceStep(span, isFloat);
 
         const float btnW = 28f;
         if (GUI.Button(new Rect(rect.x, rect.y, btnW, rect.height), "-", _styles.SmallButton))
         {
-            double next = Math.Max(opt.MinValue, parsed - step);
+            double next = Math.Max(opt.MinValue, Math.Round((parsed - step) / step) * step);
+            if (Math.Abs(next - parsed) < 1e-6)
+                next = Math.Max(opt.MinValue, parsed - step);
+
             opt.PendingValue = isFloat
-                ? next.ToString("0.###", CultureInfo.InvariantCulture)
+                ? Math.Round(next, 3).ToString("0.###", CultureInfo.InvariantCulture)
                 : Math.Round(next).ToString(CultureInfo.InvariantCulture);
             opt.HasValidationError = false;
         }
@@ -625,12 +628,35 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
         if (GUI.Button(new Rect(rect.xMax - btnW, rect.y, btnW, rect.height), "+", _styles.SmallButton))
         {
-            double next = Math.Min(opt.MaxValue, parsed + step);
+            double next = Math.Min(opt.MaxValue, Math.Round((parsed + step) / step) * step);
+            if (Math.Abs(next - parsed) < 1e-6)
+                next = Math.Min(opt.MaxValue, parsed + step);
+
             opt.PendingValue = isFloat
-                ? next.ToString("0.###", CultureInfo.InvariantCulture)
+                ? Math.Round(next, 3).ToString("0.###", CultureInfo.InvariantCulture)
                 : Math.Round(next).ToString(CultureInfo.InvariantCulture);
             opt.HasValidationError = false;
         }
+    }
+
+    [HideFromIl2Cpp]
+    private static double ComputeNiceStep(double span, bool isFloat)
+    {
+        if (!isFloat)
+        {
+            if (span <= 50.0) return 1.0;
+            if (span <= 200.0) return 5.0;
+            if (span <= 1000.0) return 10.0;
+            return 50.0;
+        }
+
+        if (span <= 1.0) return 0.05;
+        if (span <= 2.5) return 0.1;
+        if (span <= 5.0) return 0.25;
+        if (span <= 12.0) return 0.5;
+        if (span <= 50.0) return 1.0;
+        if (span <= 200.0) return 5.0;
+        return 10.0;
     }
 
     [HideFromIl2Cpp]
