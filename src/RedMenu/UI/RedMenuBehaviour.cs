@@ -16,6 +16,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
     private readonly RedMenuStyles _styles = new();
     private readonly ConfigEditorService _configEditor = new();
     private readonly ClickBlockerOverlay _clickBlocker = new();
+    private ModsLauncherOverlay _launcherOverlay;
 
     private List<ModEntry> _mods = new();
     private ModEntry _selectedMod;
@@ -46,6 +47,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
     private void Awake()
     {
         DontDestroyOnLoad(gameObject);
+        _launcherOverlay = new ModsLauncherOverlay(OpenMenu);
     }
 
     private void Update()
@@ -78,6 +80,8 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
             HandleMouseWheelScroll();
         }
+
+        _launcherOverlay?.Tick(_isOpen);
     }
 
     [HideFromIl2Cpp]
