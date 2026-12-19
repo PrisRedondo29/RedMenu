@@ -47,7 +47,16 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
     private void Awake()
     {
         DontDestroyOnLoad(gameObject);
-        _launcherOverlay = new ModsLauncherOverlay(OpenMenu);
+        _launcherOverlay = new ModsLauncherOverlay(ToggleMenu);
+    }
+
+    [HideFromIl2Cpp]
+    internal void ToggleMenu()
+    {
+        if (_isOpen)
+            CloseMenu();
+        else
+            OpenMenu();
     }
 
     private void Update()
