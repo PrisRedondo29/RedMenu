@@ -15,6 +15,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 {
     private readonly RedMenuStyles _styles = new();
     private readonly ConfigEditorService _configEditor = new();
+    private readonly ClickBlockerOverlay _clickBlocker = new();
 
     private List<ModEntry> _mods = new();
     private ModEntry _selectedMod;
@@ -73,6 +74,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
             Cursor.visible = true;
             Cursor.lockState = CursorLockMode.None;
+            _clickBlocker.MaintainWhileOpen();
 
             HandleMouseWheelScroll();
         }
@@ -102,13 +104,17 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
     }
 
     [HideFromIl2Cpp]
-    private void OpenMenu()
+    internal void OpenMenu()
     {
+        if (_isOpen)
+            return;
+
         _prevCursorVisible = Cursor.visible;
         _prevCursorLockState = Cursor.lockState;
 
         Cursor.visible = true;
         Cursor.lockState = CursorLockMode.None;
+        _clickBlocker.SetActive(true);
 
         RefreshModList(preserveSelection: true);
         _showConfirmModal = false;
@@ -116,10 +122,11 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
     }
 
     [HideFromIl2Cpp]
-    private void CloseMenu()
+    internal void CloseMenu()
     {
         _showConfirmModal = false;
         _isOpen = false;
+        _clickBlocker.SetActive(false);
 
         Cursor.visible = _prevCursorVisible;
         Cursor.lockState = _prevCursorLockState;
