@@ -10,7 +10,7 @@ namespace RedMenu.UI;
 /// <summary>
 /// Clones native Red Life menu buttons at runtime (so they inherit the game's exact
 /// visual style, font, hover states, and sound without bundling any game assets)
-/// and injects a "MODS" button into the Main Menu, Pause Menu, and Settings sidebar.
+/// and places a separate "MODS" button cleanly below the bottom-most button of the menu.
 /// </summary>
 internal sealed class NativeMenuInjector
 {
@@ -67,7 +67,6 @@ internal sealed class NativeMenuInjector
                 if (string.IsNullOrWhiteSpace(label) || !AnchorLabels.Contains(label))
                     continue;
 
-                // Determine whether we should clone the button itself or a single-button wrapper row.
                 Transform templateTransform = btn.transform;
                 Transform container = parent;
 
@@ -93,36 +92,58 @@ internal sealed class NativeMenuInjector
 
     private void InjectClonedItem(Transform templateTransform, Transform container, string anchorLabel)
     {
-        var cloneGo = UnityEngine.Object.Instantiate(templateTransform.gameObject, container);
-        cloneGo.name = InjectedButtonName;
-
-        // Disable localization helper scripts on the clone so "MODS" is not overwritten.
-        DisableLocalizationComponents(cloneGo);
-
-        // Set visible button text to "MODS".
-        SetButtonLabel(cloneGo, "MODS");
-
-        // Ensure layout element (if any) participates in layout.
-        var layoutElem = cloneGo.GetComponent<LayoutElement>();
-        if (layoutElem != null)
-            layoutElem.ignoreLayout = false;
-
         var layoutGroup = container.GetComponent<LayoutGroup>();
         bool hasActiveLayout = layoutGroup != null && layoutGroup.enabled;
 
+        GameObject injectedRoot;
+        GameObject cloneGo;
+
         if (hasActiveLayout)
         {
-            cloneGo.transform.SetSiblingIndex(templateTransform.GetSiblingIndex() + 1);
+            cloneGo = UnityEngine.Object.Instantiate(templateTransform.gameObject, container);
+            cloneGo.name = InjectedButtonName;
+            injectedRoot = cloneGo;
+
+            var layoutElem = cloneGo.GetComponent<LayoutElement>();
+            if (layoutElem != null)
+                layoutElem.ignoreLayout = false;
+
+            cloneGo.transform.SetAsLastSibling();
+
             var containerRt = container.GetComponent<RectTransform>();
             if (containerRt != null)
                 LayoutRebuilder.ForceRebuildLayoutImmediate(containerRt);
         }
         else
         {
-            PositionBelowSiblings(templateTransform, cloneGo, container);
+            // Wrap the clone in a clean holder RectTransform positioned below the lowest
+            // button in local space. This prevents percentage anchors or the game's hover
+            // animation scripts from snapping the cloned button back onto "Options".
+            injectedRoot = new GameObject(InjectedButtonName);
+            injectedRoot.transform.SetParent(container, false);
+
+            var holderRt = injectedRoot.AddComponent<RectTransform>();
+            PositionHolderBelowLowestSibling(templateTransform, holderRt, container);
+
+            cloneGo = UnityEngine.Object.Instantiate(templateTransform.gameObject, injectedRoot.transform);
+            cloneGo.name = "ModsButtonInner";
+
+            var cloneRt = cloneGo.GetComponent<RectTransform>();
+            if (cloneRt != null)
+            {
+                cloneRt.anchorMin = Vector2.zero;
+                cloneRt.anchorMax = Vector2.one;
+                cloneRt.pivot = new Vector2(0.5f, 0.5f);
+                cloneRt.offsetMin = Vector2.zero;
+                cloneRt.offsetMax = Vector2.zero;
+                cloneRt.localScale = Vector3.one;
+                cloneRt.localPosition = Vector3.zero;
+            }
         }
 
-        // Replace serialized Inspector click events with our RedMenu opener.
+        DisableLocalizationComponents(cloneGo);
+        SetButtonLabel(cloneGo, "MODS");
+
         var cloneBtn = cloneGo.GetComponent<Button>() ?? cloneGo.GetComponentInChildren<Button>(true);
         if (cloneBtn != null)
         {
@@ -131,65 +152,61 @@ internal sealed class NativeMenuInjector
             cloneBtn.interactable = true;
         }
 
+        injectedRoot.SetActive(true);
         cloneGo.SetActive(true);
+
         Plugin.Logger?.LogInfo(
             $"Injected native MODS button in '{container.name}' (anchor: '{anchorLabel}', activeLayout: {hasActiveLayout}).");
     }
 
-    private static void PositionBelowSiblings(Transform templateTransform, GameObject cloneGo, Transform container)
+    private static void PositionHolderBelowLowestSibling(Transform templateTransform, RectTransform holderRt, Transform container)
     {
         var anchorRt = templateTransform.GetComponent<RectTransform>();
-        var cloneRt = cloneGo.GetComponent<RectTransform>();
-        if (anchorRt == null || cloneRt == null)
+        if (anchorRt == null)
             return;
 
-        float itemHeight = anchorRt.rect.height;
-        if (itemHeight < 5f)
-            itemHeight = Mathf.Abs(anchorRt.sizeDelta.y);
-        if (itemHeight < 5f)
-            itemHeight = 56f;
+        float itemW = anchorRt.rect.width > 10f ? anchorRt.rect.width : Mathf.Max(220f, Mathf.Abs(anchorRt.sizeDelta.x));
+        float itemH = anchorRt.rect.height > 10f ? anchorRt.rect.height : Mathf.Max(52f, Mathf.Abs(anchorRt.sizeDelta.y));
 
-        float lowestY = anchorRt.anchoredPosition.y;
-        float stepY = -(itemHeight + 12f);
+        float alignX = anchorRt.localPosition.x;
+        float lowestLocalY = anchorRt.localPosition.y;
+        float lowestHeight = itemH;
 
-        var siblingYs = new List<float>();
         for (int i = 0; i < container.childCount; i++)
         {
             var child = container.GetChild(i);
-            if (child == null || child.gameObject == cloneGo || !child.gameObject.activeSelf)
+            if (child == null || child == holderRt.transform || !child.gameObject.activeSelf)
                 continue;
 
             if (child.GetComponent<Button>() == null && child.GetComponentInChildren<Button>(false) == null)
                 continue;
 
             var rt = child.GetComponent<RectTransform>();
-            if (rt != null)
+            if (rt == null)
+                continue;
+
+            // Only consider buttons in the same vertical column (within 80px horizontally).
+            if (Mathf.Abs(rt.localPosition.x - alignX) > 80f)
+                continue;
+
+            if (rt.localPosition.y < lowestLocalY)
             {
-                siblingYs.Add(rt.anchoredPosition.y);
-                if (rt.anchoredPosition.y < lowestY)
-                    lowestY = rt.anchoredPosition.y;
+                lowestLocalY = rt.localPosition.y;
+                if (rt.rect.height > 10f)
+                    lowestHeight = rt.rect.height;
             }
         }
 
-        if (siblingYs.Count >= 2)
-        {
-            siblingYs.Sort();
-            float bestDiff = 0f;
-            for (int i = 1; i < siblingYs.Count; i++)
-            {
-                float diff = siblingYs[i] - siblingYs[i - 1];
-                if (diff > 15f && diff < 250f)
-                {
-                    bestDiff = diff;
-                    break;
-                }
-            }
+        // Separate clearly below the bottom-most button (e.g. "SALIR") with a 28px gap.
+        const float extraGap = 28f;
+        float targetLocalY = lowestLocalY - lowestHeight - extraGap;
 
-            if (bestDiff > 0f)
-                stepY = -bestDiff;
-        }
-
-        cloneRt.anchoredPosition = new Vector2(anchorRt.anchoredPosition.x, lowestY + stepY);
+        holderRt.anchorMin = new Vector2(0.5f, 0.5f);
+        holderRt.anchorMax = new Vector2(0.5f, 0.5f);
+        holderRt.pivot = anchorRt.pivot;
+        holderRt.sizeDelta = new Vector2(itemW, itemH);
+        holderRt.localScale = Vector3.one;
+        holderRt.localPosition = new Vector3(alignX, targetLocalY, anchorRt.localPosition.z);
     }
 
     private static int CountDirectButtonChildren(Transform parent)
