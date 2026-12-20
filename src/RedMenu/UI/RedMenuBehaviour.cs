@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using BepInEx;
 using Il2CppInterop.Runtime.Attributes;
 using RedMenu.Localization;
 using RedMenu.Models;
@@ -277,9 +280,9 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
                 Strings.Get("search_placeholder"), _styles.SubtitleLabel);
         }
 
-        if (GUI.Button(new Rect(searchRect.xMax + 8f, y, 88f, h), Strings.Get("refresh"), _styles.SmallButton))
+        if (GUI.Button(new Rect(searchRect.xMax + 8f, y, 138f, h), Strings.Get("open_mods_folder"), _styles.SmallButton))
         {
-            RefreshModList(preserveSelection: true);
+            OpenModsFolder();
         }
 
         float closeW = 84f;
@@ -288,25 +291,30 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         {
             CloseMenu();
         }
-
-        float langW = 36f;
-        float ruX = closeX - 12f - langW;
-        float esX = ruX - 4f - langW;
-        float enX = esX - 4f - langW;
-
-        DrawLanguageButton(new Rect(enX, y, langW, h), "EN");
-        DrawLanguageButton(new Rect(esX, y, langW, h), "ES");
-        DrawLanguageButton(new Rect(ruX, y, langW, h), "RU");
     }
 
     [HideFromIl2Cpp]
-    private void DrawLanguageButton(Rect rect, string langCode)
+    private static void OpenModsFolder()
     {
-        bool isCurrent = string.Equals(Strings.CurrentLanguage, langCode, StringComparison.OrdinalIgnoreCase);
-        var style = isCurrent ? _styles.LangButtonActive : _styles.LangButton;
-        if (GUI.Button(rect, langCode, style))
+        try
         {
-            Strings.CurrentLanguage = langCode;
+            var pluginDir = Paths.PluginPath;
+            if (string.IsNullOrWhiteSpace(pluginDir))
+                return;
+
+            if (!Directory.Exists(pluginDir))
+                Directory.CreateDirectory(pluginDir);
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"\"{pluginDir}\"",
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            Plugin.Logger?.LogWarning($"Failed to open mods folder: {ex.Message}");
         }
     }
 
