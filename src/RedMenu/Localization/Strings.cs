@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace RedMenu.Localization;
 
@@ -12,7 +13,7 @@ internal static class Strings
             ["title"] = "RedMenu",
             ["mods_header"] = "Installed Mods",
             ["search_placeholder"] = "Search mods...",
-            ["refresh"] = "Refresh",
+            ["open_mods_folder"] = "Mods Folder",
             ["close"] = "Close",
             ["apply"] = "Apply",
             ["discard"] = "Discard",
@@ -32,8 +33,18 @@ internal static class Strings
             ["mod_config_path"] = "Config",
             ["mod_source_live"] = "Live BepInEx Config",
             ["mod_source_file"] = "Disk .cfg File",
+            ["mod_source_api"] = "RedMenu API",
             ["mod_source_none"] = "No Config",
             ["badge_cfg"] = "CFG",
+            ["badge_disabled"] = "DISABLED",
+            ["badge_restart"] = "Restart required",
+            ["mod_enabled"] = "Enabled",
+            ["mod_disabled"] = "Disabled",
+            ["mod_toggle_will_enable"] = "Will enable on restart",
+            ["mod_toggle_will_disable"] = "Will disable on restart",
+            ["actions_header"] = "Actions",
+            ["action_run_toast"] = "Executed: {0}",
+            ["keybind_press"] = "Press any key... (Esc)",
             ["confirm_title"] = "Apply Configuration Changes",
             ["confirm_warning"] = "Applying and restarting will close Red Life immediately.\nAny unsaved game progress will be lost!",
             ["confirm_summary_header"] = "Modified mods ({0}):",
@@ -50,7 +61,7 @@ internal static class Strings
             ["title"] = "RedMenu",
             ["mods_header"] = "Mods Instalados",
             ["search_placeholder"] = "Buscar mods...",
-            ["refresh"] = "Recargar",
+            ["open_mods_folder"] = "Carpeta de Mods",
             ["close"] = "Cerrar",
             ["apply"] = "Aplicar",
             ["discard"] = "Descartar",
@@ -70,8 +81,18 @@ internal static class Strings
             ["mod_config_path"] = "Archivo",
             ["mod_source_live"] = "Config BepInEx en vivo",
             ["mod_source_file"] = "Archivo .cfg en disco",
+            ["mod_source_api"] = "API de RedMenu",
             ["mod_source_none"] = "Sin configuración",
             ["badge_cfg"] = "CFG",
+            ["badge_disabled"] = "DESACTIVADO",
+            ["badge_restart"] = "Requiere reinicio",
+            ["mod_enabled"] = "Activo",
+            ["mod_disabled"] = "Desactivado",
+            ["mod_toggle_will_enable"] = "Se activará al reiniciar",
+            ["mod_toggle_will_disable"] = "Se desactivará al reiniciar",
+            ["actions_header"] = "Acciones",
+            ["action_run_toast"] = "Ejecutado: {0}",
+            ["keybind_press"] = "Presioná una tecla... (Esc)",
             ["confirm_title"] = "Aplicar cambios de configuración",
             ["confirm_warning"] = "Aplicar y reiniciar cerrará Red Life de inmediato.\n¡Cualquier progreso no guardado se perderá!",
             ["confirm_summary_header"] = "Mods modificados ({0}):",
@@ -88,7 +109,7 @@ internal static class Strings
             ["title"] = "RedMenu",
             ["mods_header"] = "Установленные моды",
             ["search_placeholder"] = "Поиск модов...",
-            ["refresh"] = "Обновить",
+            ["open_mods_folder"] = "Папка модов",
             ["close"] = "Закрыть",
             ["apply"] = "Применить",
             ["discard"] = "Отменить",
@@ -108,8 +129,18 @@ internal static class Strings
             ["mod_config_path"] = "Файл",
             ["mod_source_live"] = "Конфиг BepInEx",
             ["mod_source_file"] = "Файл .cfg на диске",
+            ["mod_source_api"] = "RedMenu API",
             ["mod_source_none"] = "Нет конфига",
             ["badge_cfg"] = "CFG",
+            ["badge_disabled"] = "ОТКЛЮЧЁН",
+            ["badge_restart"] = "Нужен перезапуск",
+            ["mod_enabled"] = "Включён",
+            ["mod_disabled"] = "Отключён",
+            ["mod_toggle_will_enable"] = "Включится после перезапуска",
+            ["mod_toggle_will_disable"] = "Отключится после перезапуска",
+            ["actions_header"] = "Действия",
+            ["action_run_toast"] = "Выполнено: {0}",
+            ["keybind_press"] = "Нажмите клавишу... (Esc)",
             ["confirm_title"] = "Применить изменения",
             ["confirm_warning"] = "Применение с перезапуском немедленно закроет Red Life.\nВесь несохранённый прогресс будет потерян!",
             ["confirm_summary_header"] = "Изменённые моды ({0}):",
@@ -123,14 +154,29 @@ internal static class Strings
         }
     };
 
+    internal static string DetectedGameLanguage { get; set; }
+
     public static string CurrentLanguage
     {
         get
         {
             var lang = Plugin.UiLanguage?.Value;
-            if (!string.IsNullOrWhiteSpace(lang) && Tables.ContainsKey(lang))
+            if (!string.IsNullOrWhiteSpace(lang) &&
+                !string.Equals(lang, "AUTO", StringComparison.OrdinalIgnoreCase) &&
+                Tables.ContainsKey(lang))
+            {
                 return lang.ToUpperInvariant();
-            return "EN";
+            }
+
+            if (!string.IsNullOrWhiteSpace(DetectedGameLanguage) && Tables.ContainsKey(DetectedGameLanguage))
+                return DetectedGameLanguage.ToUpperInvariant();
+
+            return Application.systemLanguage switch
+            {
+                SystemLanguage.Spanish => "ES",
+                SystemLanguage.Russian => "RU",
+                _ => "EN"
+            };
         }
         set
         {
@@ -138,7 +184,7 @@ internal static class Strings
                 return;
 
             var normalized = value.Trim().ToUpperInvariant();
-            if (Tables.ContainsKey(normalized))
+            if (string.Equals(normalized, "AUTO", StringComparison.OrdinalIgnoreCase) || Tables.ContainsKey(normalized))
             {
                 Plugin.UiLanguage.Value = normalized;
                 Plugin.UiLanguage.ConfigFile?.Save();

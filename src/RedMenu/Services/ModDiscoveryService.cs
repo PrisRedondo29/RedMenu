@@ -97,9 +97,24 @@ internal static class ModDiscoveryService
 
             if (reg.OnSaved != null)
                 entry.OnSaved = reg.OnSaved;
+
+            if (reg.Actions != null && reg.Actions.Count > 0)
+            {
+                entry.Actions.Clear();
+                entry.Actions.AddRange(reg.Actions);
+            }
+
+            if (reg.CustomOptions != null && reg.CustomOptions.Count > 0)
+            {
+                entry.CustomOptions.Clear();
+                entry.CustomOptions.AddRange(reg.CustomOptions);
+            }
         }
 
-        // 3. Ensure disk .cfg matching and load optional redmenu.json sidecar metadata.
+        // 3. Discover disabled plugin DLLs (*.dll.disabled) so users can re-enable them from RedMenu.
+        DiscoverDisabledPlugins(byGuid, cfgFilesByName);
+
+        // 4. Ensure disk .cfg matching and load optional redmenu.json sidecar metadata.
         foreach (var entry in byGuid.Values)
         {
             if (string.IsNullOrWhiteSpace(entry.ConfigFilePath) &&
@@ -112,9 +127,103 @@ internal static class ModDiscoveryService
         }
 
         return byGuid.Values
-            .OrderBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(m => m.IsEnabled)
+            .ThenBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(m => m.Guid, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    public static int ApplyEnableDisableChanges(IEnumerable<ModEntry> allMods)
+    {
+        int changed = 0;
+        if (allMods == null)
+            return 0;
+
+        foreach (var mod in allMods)
+        {
+            if (mod == null || !mod.IsEnableStateDirty)
+                continue;
+
+            try
+            {
+                var currentPath = mod.PluginLocation;
+                if (string.IsNullOrWhiteSpace(currentPath) || !File.Exists(currentPath))
+                    continue;
+
+                string targetPath;
+                if (mod.PendingEnabled)
+                {
+                    if (!currentPath.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    targetPath = currentPath.Substring(0, currentPath.Length - ".disabled".Length);
+                }
+                else
+                {
+                    if (currentPath.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    targetPath = currentPath + ".disabled";
+                }
+
+                if (File.Exists(targetPath))
+                    File.Delete(targetPath);
+
+                File.Move(currentPath, targetPath);
+                mod.PluginLocation = targetPath;
+                mod.IsEnabled = mod.PendingEnabled;
+                changed++;
+                Plugin.Logger?.LogInfo($"Mod '{mod.DisplayName}' {(mod.IsEnabled ? "enabled" : "disabled")} ({Path.GetFileName(targetPath)}).");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Logger?.LogError($"Failed to toggle enabled state for '{mod.DisplayName}': {ex.Message}");
+            }
+        }
+
+        return changed;
+    }
+
+    private static void DiscoverDisabledPlugins(
+        Dictionary<string, ModEntry> byGuid,
+        Dictionary<string, string> cfgFilesByName)
+    {
+        try
+        {
+            var pluginDir = Paths.PluginPath;
+            if (string.IsNullOrWhiteSpace(pluginDir) || !Directory.Exists(pluginDir))
+                return;
+
+            foreach (var file in Directory.GetFiles(pluginDir, "*.dll.disabled", SearchOption.AllDirectories))
+            {
+                var fileName = Path.GetFileName(file);
+                if (string.IsNullOrWhiteSpace(fileName))
+                    continue;
+
+                var dllName = fileName.Substring(0, fileName.Length - ".disabled".Length);
+                var baseName = Path.GetFileNameWithoutExtension(dllName);
+                if (string.IsNullOrWhiteSpace(baseName))
+                    continue;
+
+                var syntheticGuid = $"disabled:{baseName}";
+                if (byGuid.ContainsKey(syntheticGuid))
+                    continue;
+
+                var entry = new ModEntry(syntheticGuid, baseName, "disabled")
+                {
+                    PluginLocation = file,
+                    IsEnabled = false,
+                    PendingEnabled = false
+                };
+
+                if (cfgFilesByName.TryGetValue(baseName, out var matchedCfg))
+                    entry.ConfigFilePath = matchedCfg;
+
+                byGuid[syntheticGuid] = entry;
+            }
+        }
+        catch (Exception ex)
+        {
+            Plugin.Logger?.LogWarning($"Failed to scan disabled plugins: {ex.Message}");
+        }
     }
 
     private static Dictionary<string, string> IndexDiskConfigFiles()

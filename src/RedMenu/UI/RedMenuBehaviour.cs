@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using BepInEx;
 using Il2CppInterop.Runtime.Attributes;
 using RedMenu.Localization;
 using RedMenu.Models;
@@ -36,6 +39,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
     private bool _isOpen;
     private bool _showConfirmModal;
+    private ConfigOptionModel _capturingKeybindOption;
     private bool _prevCursorVisible;
     private CursorLockMode _prevCursorLockState;
 
@@ -61,6 +65,16 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
     private void Update()
     {
+        if (_isOpen && _capturingKeybindOption != null)
+        {
+            HandleKeybindCapture();
+            Cursor.visible = true;
+            Cursor.lockState = CursorLockMode.None;
+            _clickBlocker.MaintainWhileOpen();
+            _launcherOverlay?.Tick(_isOpen);
+            return;
+        }
+
         var toggleKey = HotkeyParser.ParseOrDefault(Plugin.ToggleHotkey?.Value, KeyCode.F10);
 
         if (Input.GetKeyDown(toggleKey))
@@ -91,6 +105,36 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         }
 
         _launcherOverlay?.Tick(_isOpen);
+    }
+
+    [HideFromIl2Cpp]
+    private void HandleKeybindCapture()
+    {
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            _capturingKeybindOption = null;
+            return;
+        }
+
+        if (!Input.anyKeyDown)
+            return;
+
+        foreach (KeyCode key in Enum.GetValues(typeof(KeyCode)))
+        {
+            if (key == KeyCode.None || key == KeyCode.Escape ||
+                (key >= KeyCode.Mouse0 && key <= KeyCode.Mouse6))
+            {
+                continue;
+            }
+
+            if (Input.GetKeyDown(key))
+            {
+                _capturingKeybindOption.PendingValue = key.ToString();
+                _capturingKeybindOption.HasValidationError = false;
+                _capturingKeybindOption = null;
+                return;
+            }
+        }
     }
 
     [HideFromIl2Cpp]
@@ -137,6 +181,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
     [HideFromIl2Cpp]
     internal void CloseMenu()
     {
+        _capturingKeybindOption = null;
         _showConfirmModal = false;
         _isOpen = false;
         _clickBlocker.SetActive(false);
@@ -235,9 +280,9 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
                 Strings.Get("search_placeholder"), _styles.SubtitleLabel);
         }
 
-        if (GUI.Button(new Rect(searchRect.xMax + 8f, y, 88f, h), Strings.Get("refresh"), _styles.SmallButton))
+        if (GUI.Button(new Rect(searchRect.xMax + 8f, y, 138f, h), Strings.Get("open_mods_folder"), _styles.SmallButton))
         {
-            RefreshModList(preserveSelection: true);
+            OpenModsFolder();
         }
 
         float closeW = 84f;
@@ -246,25 +291,30 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         {
             CloseMenu();
         }
-
-        float langW = 36f;
-        float ruX = closeX - 12f - langW;
-        float esX = ruX - 4f - langW;
-        float enX = esX - 4f - langW;
-
-        DrawLanguageButton(new Rect(enX, y, langW, h), "EN");
-        DrawLanguageButton(new Rect(esX, y, langW, h), "ES");
-        DrawLanguageButton(new Rect(ruX, y, langW, h), "RU");
     }
 
     [HideFromIl2Cpp]
-    private void DrawLanguageButton(Rect rect, string langCode)
+    private static void OpenModsFolder()
     {
-        bool isCurrent = string.Equals(Strings.CurrentLanguage, langCode, StringComparison.OrdinalIgnoreCase);
-        var style = isCurrent ? _styles.LangButtonActive : _styles.LangButton;
-        if (GUI.Button(rect, langCode, style))
+        try
         {
-            Strings.CurrentLanguage = langCode;
+            var pluginDir = Paths.PluginPath;
+            if (string.IsNullOrWhiteSpace(pluginDir))
+                return;
+
+            if (!Directory.Exists(pluginDir))
+                Directory.CreateDirectory(pluginDir);
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"\"{pluginDir}\"",
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            Plugin.Logger?.LogWarning($"Failed to open mods folder: {ex.Message}");
         }
     }
 
@@ -311,20 +361,23 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             var mod = filtered[i];
             bool isSelected = _selectedMod != null &&
                               string.Equals(_selectedMod.Guid, mod.Guid, StringComparison.OrdinalIgnoreCase);
-            int dirtyCount = _configEditor.GetPendingChangeCount(mod.Guid);
+            int dirtyCount = _configEditor.GetPendingChangeCount(mod);
 
             string label = mod.DisplayName;
             if (dirtyCount > 0)
                 label = $"* {label} ({dirtyCount})";
 
-            string metaLine = $"v{mod.Version}";
-            if (mod.HasEditableConfig)
+            string metaLine = mod.IsEnabled ? $"v{mod.Version}" : Strings.Get("badge_disabled");
+            if (!mod.PendingEnabled && mod.IsEnabled)
+                metaLine += $"  •  {Strings.Get("badge_disabled")}";
+            else if (mod.HasEditableConfig)
                 metaLine += $"  •  {Strings.Get("badge_cfg")}";
 
             var style = isSelected ? _styles.ModItemButtonSelected : _styles.ModItemButton;
             if (GUI.Button(new Rect(viewRect.x, drawY, contentW, itemH),
                 $"{label}\n<size=10><color=#A5ACB8>{metaLine}</color></size>", style))
             {
+                _capturingKeybindOption = null;
                 _selectedMod = mod;
                 _configScrollY = 0f;
             }
@@ -359,8 +412,10 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         var modOptions = _configEditor.GetOptionsForMod(_selectedMod);
 
         float headerY = rect.y + 12f;
-        float resetModW = 116f;
-        float titleW = modOptions.Count > 0 ? innerW - resetModW - 10f : innerW;
+        float resetModW = modOptions.Count > 0 ? 116f : 0f;
+        float toggleModW = _selectedMod.CanToggleEnabled ? 112f : 0f;
+        float buttonsTotalW = resetModW + toggleModW + (resetModW > 0f && toggleModW > 0f ? 8f : 0f);
+        float titleW = buttonsTotalW > 0f ? innerW - buttonsTotalW - 10f : innerW;
 
         GUI.Label(new Rect(innerX, headerY, titleW, 24f),
             $"{_selectedMod.DisplayName}  v{_selectedMod.Version}", _styles.ModHeaderTitle);
@@ -368,15 +423,31 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         string subtitle = $"{Strings.Get("mod_guid")}: {_selectedMod.Guid}   •   {GetSourceLabel(_selectedMod.ConfigSource)}";
         if (!string.IsNullOrWhiteSpace(_selectedMod.Author))
             subtitle = $"{Strings.Get("mod_author")}: {_selectedMod.Author}   •   {subtitle}";
+        if (_selectedMod.IsEnableStateDirty)
+            subtitle += $"   •   {Strings.Get(_selectedMod.PendingEnabled ? "mod_toggle_will_enable" : "mod_toggle_will_disable")}";
 
         GUI.Label(new Rect(innerX, headerY + 24f, titleW, 20f), subtitle, _styles.SubtitleLabel);
 
+        float rightBtnX = rect.xMax - pad;
         if (modOptions.Count > 0)
         {
-            if (GUI.Button(new Rect(rect.xMax - pad - resetModW, headerY + 4f, resetModW, 28f),
+            rightBtnX -= resetModW;
+            if (GUI.Button(new Rect(rightBtnX, headerY + 4f, resetModW, 28f),
                 Strings.Get("reset_all"), _styles.SmallButton))
             {
                 _configEditor.ResetModToDefaults(_selectedMod.Guid);
+            }
+            rightBtnX -= 8f;
+        }
+
+        if (_selectedMod.CanToggleEnabled)
+        {
+            rightBtnX -= toggleModW;
+            var toggleLabel = _selectedMod.PendingEnabled ? Strings.Get("mod_enabled") : Strings.Get("mod_disabled");
+            var toggleStyle = _selectedMod.PendingEnabled ? _styles.ToggleOnButton : _styles.ToggleOffButton;
+            if (GUI.Button(new Rect(rightBtnX, headerY + 4f, toggleModW, 28f), toggleLabel, toggleStyle))
+            {
+                _selectedMod.PendingEnabled = !_selectedMod.PendingEnabled;
             }
         }
 
@@ -396,7 +467,8 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         _lastConfigRect = viewRect;
 
         bool hasControls = _selectedMod.Controls.Count > 0;
-        if (modOptions.Count == 0 && !hasControls)
+        bool hasActions = _selectedMod.Actions.Count > 0;
+        if (modOptions.Count == 0 && !hasControls && !hasActions)
         {
             _configMaxScroll = 0f;
             _configScrollY = 0f;
@@ -407,8 +479,9 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
 
         float prelimW = viewRect.width - 24f;
         float controlsH = hasControls ? 34f + _selectedMod.Controls.Count * 36f + 10f : 0f;
+        float actionsH = hasActions ? 34f + _selectedMod.Actions.Count * 54f + 10f : 0f;
         float optionsH = modOptions.Count > 0 ? MeasureOptionsTotalHeight(modOptions, prelimW) : 44f;
-        float totalH = controlsH + optionsH;
+        float totalH = controlsH + actionsH + optionsH;
 
         _configMaxScroll = Mathf.Max(0f, totalH - viewRect.height);
         _configScrollY = Mathf.Clamp(_configScrollY, 0f, _configMaxScroll);
@@ -437,6 +510,47 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
                     GUI.Label(new Rect(cardRect.x + 142f, cardRect.y + 5f, cardRect.width - 154f, 22f), ctrl.Action, _styles.OptionKeyLabel);
                 }
                 curY += 36f;
+            }
+
+            curY += 10f;
+        }
+
+        if (hasActions)
+        {
+            float secDrawY = viewRect.y + curY - _configScrollY;
+            if (secDrawY >= viewRect.y - 2f && secDrawY + 28f <= viewRect.yMax + 2f)
+                GUI.Label(new Rect(viewRect.x, secDrawY, contentW, 28f), Strings.Get("actions_header"), _styles.SectionHeader);
+            curY += 34f;
+
+            for (int i = 0; i < _selectedMod.Actions.Count; i++)
+            {
+                var act = _selectedMod.Actions[i];
+                float rowY = viewRect.y + curY - _configScrollY;
+                if (rowY >= viewRect.y - 2f && rowY + 48f <= viewRect.yMax + 2f)
+                {
+                    var cardRect = new Rect(viewRect.x, rowY, contentW, 48f);
+                    GUI.Box(cardRect, string.Empty, _styles.OptionCard);
+
+                    float btnW = 160f;
+                    float textW = Mathf.Max(120f, cardRect.width - btnW - 32f);
+                    GUI.Label(new Rect(cardRect.x + 12f, cardRect.y + 6f, textW, 20f), act.Label, _styles.OptionKeyLabel);
+                    if (!string.IsNullOrWhiteSpace(act.Description))
+                        GUI.Label(new Rect(cardRect.x + 12f, cardRect.y + 24f, textW, 18f), act.Description, _styles.OptionDescLabel);
+
+                    if (GUI.Button(new Rect(cardRect.xMax - 12f - btnW, cardRect.y + 10f, btnW, 28f), act.Label, _styles.PrimaryButton))
+                    {
+                        try
+                        {
+                            act.OnClick?.Invoke();
+                            ShowToast(Strings.Format("action_run_toast", act.Label));
+                        }
+                        catch (Exception ex)
+                        {
+                            Plugin.Logger?.LogError($"Action '{act.Label}' for '{_selectedMod.DisplayName}' failed: {ex}");
+                        }
+                    }
+                }
+                curY += 54f;
             }
 
             curY += 10f;
@@ -556,6 +670,8 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         float leftW = Mathf.Max(120f, rect.width - rightAreaW - padX * 2f - 10f);
 
         var keyText = opt.IsDirty ? $"* {opt.Key}" : opt.Key;
+        if (opt.RequiresRestart)
+            keyText += $"  <size=10><color=#E5A93C>[{Strings.Get("badge_restart")}]</color></size>";
         GUI.Label(new Rect(rect.x + padX, rect.y + padY, leftW, 22f), keyText, _styles.OptionKeyLabel);
 
         float descY = rect.y + padY + 21f;
@@ -638,6 +754,20 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
             case ConfigOptionKind.Float when opt.HasRange:
             {
                 DrawNumericStepperControl(rect, opt, isFloat: true);
+                break;
+            }
+
+            case ConfigOptionKind.Keybind:
+            {
+                bool isCapturing = ReferenceEquals(_capturingKeybindOption, opt);
+                string btnLabel = isCapturing
+                    ? Strings.Get("keybind_press")
+                    : (string.IsNullOrWhiteSpace(opt.PendingValue) ? "None" : opt.PendingValue);
+                var btnStyle = isCapturing ? _styles.PrimaryButton : _styles.SmallButton;
+                if (GUI.Button(rect, btnLabel, btnStyle))
+                {
+                    _capturingKeybindOption = isCapturing ? null : opt;
+                }
                 break;
             }
 
@@ -724,7 +854,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
     {
         GUI.Box(rect, string.Empty, _styles.FooterBar);
 
-        int pendingCount = _configEditor.GetPendingChangeCount();
+        int pendingCount = _configEditor.GetPendingChangeCount(_mods);
         bool hasErrors = _configEditor.HasAnyValidationErrors();
 
         float y = rect.y + 11f;
@@ -760,7 +890,8 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         GUI.enabled = !_showConfirmModal && pendingCount > 0;
         if (GUI.Button(new Rect(discardX, y, discardW, h), Strings.Get("discard"), _styles.Button))
         {
-            _configEditor.DiscardAll();
+            _capturingKeybindOption = null;
+            _configEditor.DiscardAll(_mods);
         }
 
         GUI.enabled = !_showConfirmModal && pendingCount > 0 && !hasErrors;
@@ -825,9 +956,12 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
                 continue;
 
             var mod = modifiedMods[i];
-            int count = _configEditor.GetPendingChangeCount(mod.Guid);
+            int count = _configEditor.GetPendingChangeCount(mod);
+            string stateNote = mod.IsEnableStateDirty
+                ? $" [{Strings.Get(mod.PendingEnabled ? "mod_toggle_will_enable" : "mod_toggle_will_disable")}]"
+                : string.Empty;
             GUI.Label(new Rect(listRect.x + 4f, drawY, contentW - 8f, 22f),
-                $"•  {mod.DisplayName} (v{mod.Version}) — {count}", _styles.OptionKeyLabel);
+                $"•  {mod.DisplayName} (v{mod.Version}) — {count}{stateNote}", _styles.OptionKeyLabel);
         }
 
         if (needsScroll)
@@ -838,9 +972,8 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         }
 
         float btnY = modalRect.yMax - pad - btnBarH;
-        float cancelW = 100f;
-        float restartW = 175f;
-        float saveOnlyW = 145f;
+        float cancelW = 120f;
+        float restartW = 240f;
 
         if (GUI.Button(new Rect(innerX, btnY, cancelW, btnBarH), Strings.Get("confirm_cancel"), _styles.Button))
         {
@@ -848,18 +981,10 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         }
 
         float restartX = modalRect.xMax - pad - restartW;
-        float saveOnlyX = restartX - 8f - saveOnlyW;
-
-        if (GUI.Button(new Rect(saveOnlyX, btnY, saveOnlyW, btnBarH), Strings.Get("confirm_save_only"), _styles.Button))
-        {
-            _configEditor.ApplyAllChanges(_mods);
-            _showConfirmModal = false;
-            ShowToast(Strings.Get("saved_toast"));
-        }
-
         if (GUI.Button(new Rect(restartX, btnY, restartW, btnBarH), Strings.Get("confirm_apply_restart"), _styles.DangerButton))
         {
             _configEditor.ApplyAllChanges(_mods);
+            ModDiscoveryService.ApplyEnableDisableChanges(_mods);
             _showConfirmModal = false;
             ShowToast(Strings.Get("restarting_toast"));
             RestartService.RestartGame();
@@ -885,6 +1010,7 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         {
             ConfigSourceKind.LiveConfigFile => Strings.Get("mod_source_live"),
             ConfigSourceKind.DiskCfgFile => Strings.Get("mod_source_file"),
+            ConfigSourceKind.CustomApi => Strings.Get("mod_source_api"),
             _ => Strings.Get("mod_source_none")
         };
     }

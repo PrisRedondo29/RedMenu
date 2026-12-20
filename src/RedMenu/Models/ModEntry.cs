@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BepInEx.Configuration;
+using RedMenu.Api;
 
 namespace RedMenu.Models;
 
@@ -8,7 +9,8 @@ internal enum ConfigSourceKind
 {
     None,
     LiveConfigFile,
-    DiskCfgFile
+    DiskCfgFile,
+    CustomApi
 }
 
 internal sealed class ModControlHint
@@ -35,7 +37,17 @@ internal sealed class ModEntry
     public string ConfigFilePath { get; set; }
     public Action OnSaved { get; set; }
     public bool IsRegisteredViaApi { get; set; }
+    public bool IsEnabled { get; set; } = true;
+    public bool PendingEnabled { get; set; } = true;
     public List<ModControlHint> Controls { get; } = new();
+    public List<RegisteredActionButton> Actions { get; } = new();
+    public List<RegisteredCustomOption> CustomOptions { get; } = new();
+
+    public bool CanToggleEnabled =>
+        !string.IsNullOrWhiteSpace(PluginLocation) &&
+        !string.Equals(Guid, Plugin.PluginGuid, StringComparison.OrdinalIgnoreCase);
+
+    public bool IsEnableStateDirty => CanToggleEnabled && IsEnabled != PendingEnabled;
 
     public ConfigSourceKind ConfigSource
     {
@@ -44,6 +56,9 @@ internal sealed class ModEntry
             if (LiveConfig != null && LiveConfig.Count > 0)
                 return ConfigSourceKind.LiveConfigFile;
 
+            if (CustomOptions.Count > 0)
+                return ConfigSourceKind.CustomApi;
+
             if (!string.IsNullOrWhiteSpace(ConfigFilePath) && System.IO.File.Exists(ConfigFilePath))
                 return ConfigSourceKind.DiskCfgFile;
 
@@ -51,7 +66,7 @@ internal sealed class ModEntry
         }
     }
 
-    public bool HasEditableConfig => ConfigSource != ConfigSourceKind.None;
+    public bool HasEditableConfig => ConfigSource != ConfigSourceKind.None || CustomOptions.Count > 0;
 
     public ModEntry(string guid, string displayName, string version)
     {
