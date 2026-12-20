@@ -14,7 +14,7 @@ public sealed class Plugin : BasePlugin
 {
     public const string PluginGuid = "com.redmenu.redlife";
     public const string PluginName = "RedMenu";
-    public const string PluginVersion = "0.1.0";
+    public const string PluginVersion = "0.2.0";
 
     internal static ManualLogSource Logger { get; private set; } = null!;
     internal static ConfigEntry<string> UiLanguage { get; private set; } = null!;

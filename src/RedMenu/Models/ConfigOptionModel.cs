@@ -9,7 +9,8 @@ internal enum ConfigOptionKind
     Bool,
     Int,
     Float,
-    Choice
+    Choice,
+    Keybind
 }
 
 internal sealed class ConfigOptionModel
@@ -21,6 +22,9 @@ internal sealed class ConfigOptionModel
     public ConfigOptionKind Kind { get; set; }
     public Type SettingType { get; set; }
     public ConfigEntryBase LiveEntry { get; set; }
+    public Func<string> CustomGetter { get; set; }
+    public Action<string> CustomSetter { get; set; }
+    public bool RequiresRestart { get; set; }
 
     public string OriginalValue { get; set; }
     public string PendingValue { get; set; }

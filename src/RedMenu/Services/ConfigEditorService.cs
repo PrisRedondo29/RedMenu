@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using BepInEx.Configuration;
+using RedMenu.Api;
 using RedMenu.Models;
 
 namespace RedMenu.Services;
@@ -39,7 +40,7 @@ internal sealed class ConfigEditorService
         }
     }
 
-    public int GetPendingChangeCount()
+    public int GetPendingChangeCount(IEnumerable<ModEntry> allMods = null)
     {
         int count = 0;
         foreach (var list in _optionsByMod.Values)
@@ -50,7 +51,25 @@ internal sealed class ConfigEditorService
                     count++;
             }
         }
+
+        if (allMods != null)
+        {
+            foreach (var mod in allMods)
+            {
+                if (mod != null && mod.IsEnableStateDirty)
+                    count++;
+            }
+        }
+
         return count;
+    }
+
+    public int GetPendingChangeCount(ModEntry mod)
+    {
+        if (mod == null)
+            return 0;
+
+        return GetPendingChangeCount(mod.Guid) + (mod.IsEnableStateDirty ? 1 : 0);
     }
 
     public int GetPendingChangeCount(string modGuid)
@@ -88,19 +107,51 @@ internal sealed class ConfigEditorService
 
         foreach (var mod in allMods)
         {
-            if (GetPendingChangeCount(mod.Guid) > 0)
+            if (GetPendingChangeCount(mod) > 0)
                 result.Add(mod);
         }
 
         return result;
     }
 
-    public void DiscardAll()
+    public bool AnyPendingChangeRequiresRestart(IEnumerable<ModEntry> allMods)
+    {
+        if (allMods != null)
+        {
+            foreach (var mod in allMods)
+            {
+                if (mod != null && mod.IsEnableStateDirty)
+                    return true;
+            }
+        }
+
+        foreach (var list in _optionsByMod.Values)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i].IsDirty && list[i].RequiresRestart)
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    public void DiscardAll(IEnumerable<ModEntry> allMods = null)
     {
         foreach (var list in _optionsByMod.Values)
         {
             for (int i = 0; i < list.Count; i++)
                 list[i].DiscardChanges();
+        }
+
+        if (allMods != null)
+        {
+            foreach (var mod in allMods)
+            {
+                if (mod != null)
+                    mod.PendingEnabled = mod.IsEnabled;
+            }
         }
     }
 
@@ -147,11 +198,20 @@ internal sealed class ConfigEditorService
     private static bool ApplyModChanges(ModEntry mod, List<ConfigOptionModel> dirtyOptions)
     {
         bool anyLiveUpdated = false;
+        bool anyCustomUpdated = false;
         var diskUpdates = new List<ConfigOptionModel>();
 
         foreach (var opt in dirtyOptions)
         {
-            if (opt.LiveEntry != null)
+            if (opt.CustomSetter != null)
+            {
+                opt.CustomSetter(opt.PendingValue);
+                opt.OriginalValue = opt.CustomGetter != null ? (opt.CustomGetter() ?? opt.PendingValue) : opt.PendingValue;
+                opt.PendingValue = opt.OriginalValue;
+                opt.HasValidationError = false;
+                anyCustomUpdated = true;
+            }
+            else if (opt.LiveEntry != null)
             {
                 if (TryParseForType(opt.PendingValue, opt.SettingType, out var parsedValue))
                 {
@@ -183,7 +243,7 @@ internal sealed class ConfigEditorService
             }
         }
 
-        if (anyLiveUpdated || diskUpdates.Count > 0)
+        if (anyLiveUpdated || anyCustomUpdated || diskUpdates.Count > 0)
         {
             try
             {
@@ -202,13 +262,55 @@ internal sealed class ConfigEditorService
 
     private static List<ConfigOptionModel> LoadOptions(ModEntry mod)
     {
+        List<ConfigOptionModel> list;
         if (mod.ConfigSource == ConfigSourceKind.LiveConfigFile && mod.LiveConfig != null && mod.LiveConfig.Count > 0)
-            return LoadFromLiveConfig(mod);
+            list = LoadFromLiveConfig(mod);
+        else if (!string.IsNullOrWhiteSpace(mod.ConfigFilePath) && File.Exists(mod.ConfigFilePath))
+            list = LoadFromDiskCfg(mod);
+        else
+            list = new List<ConfigOptionModel>();
 
-        if (!string.IsNullOrWhiteSpace(mod.ConfigFilePath) && File.Exists(mod.ConfigFilePath))
-            return LoadFromDiskCfg(mod);
+        if (mod.CustomOptions != null && mod.CustomOptions.Count > 0)
+        {
+            foreach (var reg in mod.CustomOptions)
+            {
+                string currentVal;
+                try
+                {
+                    currentVal = reg.Getter?.Invoke() ?? reg.DefaultValue ?? string.Empty;
+                }
+                catch
+                {
+                    currentVal = reg.DefaultValue ?? string.Empty;
+                }
 
-        return new List<ConfigOptionModel>();
+                var model = new ConfigOptionModel(mod.Guid, reg.Section, reg.Key, currentVal)
+                {
+                    Description = reg.Description,
+                    DefaultValue = reg.DefaultValue,
+                    RequiresRestart = reg.RequiresRestart,
+                    CustomGetter = reg.Getter,
+                    CustomSetter = reg.Setter,
+                    AcceptableValues = reg.AcceptableValues,
+                    HasRange = reg.HasRange,
+                    MinValue = reg.MinValue,
+                    MaxValue = reg.MaxValue,
+                    Kind = reg.Kind switch
+                    {
+                        RegisteredOptionKind.Bool => ConfigOptionKind.Bool,
+                        RegisteredOptionKind.Int => ConfigOptionKind.Int,
+                        RegisteredOptionKind.Float => ConfigOptionKind.Float,
+                        RegisteredOptionKind.Choice => ConfigOptionKind.Choice,
+                        RegisteredOptionKind.Keybind => ConfigOptionKind.Keybind,
+                        _ => ConfigOptionKind.Text
+                    }
+                };
+
+                list.Add(model);
+            }
+        }
+
+        return list;
     }
 
     private static List<ConfigOptionModel> LoadFromLiveConfig(ModEntry mod)
@@ -298,7 +400,11 @@ internal sealed class ConfigEditorService
         }
         else
         {
-            if (TryInferLanguageChoices(opt, out var langChoices))
+            if (LooksLikeKeybind(opt.Key, type))
+            {
+                opt.Kind = ConfigOptionKind.Keybind;
+            }
+            else if (TryInferLanguageChoices(opt, out var langChoices))
             {
                 opt.Kind = ConfigOptionKind.Choice;
                 opt.AcceptableValues = langChoices;
@@ -436,6 +542,10 @@ internal sealed class ConfigEditorService
                 {
                     opt.Kind = ConfigOptionKind.Choice;
                 }
+                else if (LooksLikeKeybind(key, null))
+                {
+                    opt.Kind = ConfigOptionKind.Keybind;
+                }
                 else if (string.Equals(val, "true", StringComparison.OrdinalIgnoreCase) ||
                          string.Equals(val, "false", StringComparison.OrdinalIgnoreCase))
                 {
@@ -458,6 +568,20 @@ internal sealed class ConfigEditorService
         }
 
         return list;
+    }
+
+    private static bool LooksLikeKeybind(string keyName, Type settingType)
+    {
+        if (settingType != null && string.Equals(settingType.Name, "KeyCode", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (string.IsNullOrWhiteSpace(keyName))
+            return false;
+
+        return keyName.IndexOf("hotkey", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               keyName.IndexOf("keybind", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               keyName.IndexOf("shortcut", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               keyName.IndexOf("togglekey", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     private static void SaveDiskCfgFile(string filePath, List<ConfigOptionModel> updates)
