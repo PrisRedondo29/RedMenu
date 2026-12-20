@@ -5,6 +5,7 @@ using BepInEx.Configuration;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
 using RedMenu.Api;
+using RedMenu.UI;
 
 namespace RedMenu;
 
@@ -45,7 +46,9 @@ public sealed class Plugin : BasePlugin
             description: "In-game mod config menu and mod manager for Red Life.",
             config: Config);
 
-        Logger.LogInfo($"{PluginName} {PluginVersion} loaded.");
+        AddComponent<RedMenuBehaviour>();
+
+        Logger.LogInfo($"{PluginName} {PluginVersion} loaded. Press {ToggleHotkey.Value} in-game to open the mod menu.");
     }
 
     /// <summary>

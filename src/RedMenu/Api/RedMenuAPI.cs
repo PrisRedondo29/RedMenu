@@ -24,7 +24,9 @@ public static class RedMenuAPI
         string version,
         string description = "",
         ConfigFile config = null,
-        Action onSaved = null)
+        Action onSaved = null,
+        string author = "",
+        IReadOnlyDictionary<string, string> controls = null)
     {
         if (string.IsNullOrWhiteSpace(modGuid))
             throw new ArgumentException("modGuid cannot be empty.", nameof(modGuid));
@@ -35,7 +37,9 @@ public static class RedMenuAPI
             version ?? "0.0.0",
             description ?? string.Empty,
             config,
-            onSaved);
+            onSaved,
+            author ?? string.Empty,
+            controls);
     }
 }
 
@@ -45,8 +49,10 @@ public sealed class RegisteredMod
     public string DisplayName { get; }
     public string Version { get; }
     public string Description { get; }
+    public string Author { get; }
     public ConfigFile Config { get; }
     public Action OnSaved { get; }
+    public IReadOnlyDictionary<string, string> Controls { get; }
 
     internal RegisteredMod(
         string guid,
@@ -54,13 +60,17 @@ public sealed class RegisteredMod
         string version,
         string description,
         ConfigFile config,
-        Action onSaved)
+        Action onSaved,
+        string author = "",
+        IReadOnlyDictionary<string, string> controls = null)
     {
         Guid = guid;
         DisplayName = displayName;
         Version = version;
         Description = description;
+        Author = author ?? string.Empty;
         Config = config;
         OnSaved = onSaved;
+        Controls = controls;
     }
 }

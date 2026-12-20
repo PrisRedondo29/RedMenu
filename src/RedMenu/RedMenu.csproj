@@ -42,6 +42,10 @@
       <HintPath>$(BepInExCoreDir)\Il2CppInterop.Runtime.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="SemanticVersioning">
+      <HintPath>$(BepInExCoreDir)\SemanticVersioning.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
 
     <!-- Unity IL2CPP Interop (generated locally by BepInEx) -->
     <Reference Include="Il2Cppmscorlib">
