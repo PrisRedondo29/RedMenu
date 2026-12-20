@@ -964,9 +964,8 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         }
 
         float btnY = modalRect.yMax - pad - btnBarH;
-        float cancelW = 100f;
-        float restartW = 175f;
-        float saveOnlyW = 145f;
+        float cancelW = 120f;
+        float restartW = 240f;
 
         if (GUI.Button(new Rect(innerX, btnY, cancelW, btnBarH), Strings.Get("confirm_cancel"), _styles.Button))
         {
@@ -974,16 +973,6 @@ internal sealed class RedMenuBehaviour : MonoBehaviour
         }
 
         float restartX = modalRect.xMax - pad - restartW;
-        float saveOnlyX = restartX - 8f - saveOnlyW;
-
-        if (GUI.Button(new Rect(saveOnlyX, btnY, saveOnlyW, btnBarH), Strings.Get("confirm_save_only"), _styles.Button))
-        {
-            _configEditor.ApplyAllChanges(_mods);
-            ModDiscoveryService.ApplyEnableDisableChanges(_mods);
-            _showConfirmModal = false;
-            ShowToast(Strings.Get("saved_toast"));
-        }
-
         if (GUI.Button(new Rect(restartX, btnY, restartW, btnBarH), Strings.Get("confirm_apply_restart"), _styles.DangerButton))
         {
             _configEditor.ApplyAllChanges(_mods);

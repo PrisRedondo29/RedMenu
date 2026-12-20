@@ -27,10 +27,10 @@ public sealed class Plugin : BasePlugin
         UiLanguage = Config.Bind(
             "General",
             "Language",
-            "EN",
+            "AUTO",
             new ConfigDescription(
-                "UI language for RedMenu.",
-                new AcceptableValueList<string>("EN", "ES", "RU")));
+                "UI language for RedMenu (AUTO follows Red Life's language).",
+                new AcceptableValueList<string>("AUTO", "EN", "ES", "RU")));
 
         ToggleHotkey = Config.Bind(
             "General",

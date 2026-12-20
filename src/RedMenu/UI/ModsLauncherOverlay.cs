@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using RedMenu.Localization;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.SceneManagement;
@@ -117,6 +118,8 @@ internal sealed class ModsLauncherOverlay
             var label = legacyText != null ? legacyText.text?.Trim() : null;
             if (string.IsNullOrEmpty(label) || !AnchorLabels.Contains(label))
                 continue;
+
+            DetectGameLanguageFromLabel(label);
 
             if (parent.Find(ButtonName) != null)
             {
@@ -493,5 +496,15 @@ internal sealed class ModsLauncherOverlay
         }
 
         return null;
+    }
+
+    private static void DetectGameLanguageFromLabel(string label)
+    {
+        if (string.Equals(label, "OPCIONES", StringComparison.OrdinalIgnoreCase))
+            Strings.DetectedGameLanguage = "ES";
+        else if (string.Equals(label, "НАСТРОЙКИ", StringComparison.OrdinalIgnoreCase))
+            Strings.DetectedGameLanguage = "RU";
+        else if (string.Equals(label, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+            Strings.DetectedGameLanguage = "EN";
     }
 }

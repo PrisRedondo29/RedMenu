@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace RedMenu.Localization;
 
@@ -153,14 +154,29 @@ internal static class Strings
         }
     };
 
+    internal static string DetectedGameLanguage { get; set; }
+
     public static string CurrentLanguage
     {
         get
         {
             var lang = Plugin.UiLanguage?.Value;
-            if (!string.IsNullOrWhiteSpace(lang) && Tables.ContainsKey(lang))
+            if (!string.IsNullOrWhiteSpace(lang) &&
+                !string.Equals(lang, "AUTO", StringComparison.OrdinalIgnoreCase) &&
+                Tables.ContainsKey(lang))
+            {
                 return lang.ToUpperInvariant();
-            return "EN";
+            }
+
+            if (!string.IsNullOrWhiteSpace(DetectedGameLanguage) && Tables.ContainsKey(DetectedGameLanguage))
+                return DetectedGameLanguage.ToUpperInvariant();
+
+            return Application.systemLanguage switch
+            {
+                SystemLanguage.Spanish => "ES",
+                SystemLanguage.Russian => "RU",
+                _ => "EN"
+            };
         }
         set
         {
@@ -168,7 +184,7 @@ internal static class Strings
                 return;
 
             var normalized = value.Trim().ToUpperInvariant();
-            if (Tables.ContainsKey(normalized))
+            if (string.Equals(normalized, "AUTO", StringComparison.OrdinalIgnoreCase) || Tables.ContainsKey(normalized))
             {
                 Plugin.UiLanguage.Value = normalized;
                 Plugin.UiLanguage.ConfigFile?.Save();
